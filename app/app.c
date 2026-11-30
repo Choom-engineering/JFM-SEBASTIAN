@@ -8,7 +8,7 @@
  *   ARP            the arpeggiator on / off, and its page;   SEQ  the sequencer's page, again: step recording
  *   PLAY           the sequence plays / stops; held a second: HOLD (notes, or the arpeggio, latched)
  *   K1..K4         the four settings of the row shown;  SELECT  the row
- *   ALGORITHM      DDS 1's wave, on any page;           PRESET  the sound (F01..F14 factory, U01..U64 yours)
+ *   ALGORITHM      DDS 1's wave, on any page;           PRESET  the sound (F01..F20 factory, U01..U64 yours)
  *   SAVE           save: PRESET picks the user slot, SAVE again writes it, any page button cancels
  *   OCT- / OCT+    the keys' octave;  REC held 1 s  Bluetooth MIDI on / off;  MASTER  volume
  * Chords (PERF or ARP, row CHORD): each key plays the sound's chord, its notes strummed; REC there learns your own
@@ -54,8 +54,9 @@ static const seb_param_t GDEFS[G_COUNT] = {
 static seb_chord_t cur_chord;                   /* the sound's chord, saved with it */
 
 /* ---------------------------------------------------------------------------------------------- settings */
-#define SET_MAGIC 0x53454233u                   /* "SEB3" */
-#define SET_MAGIC_V2 0x53454232u                /* 0.2's and 0.1's settings: read once, then saved as SEB3 */
+#define SET_MAGIC 0x53454234u                   /* "SEB4": 0.3.0's layout, the programs numbered as in 0.4 */
+#define SET_MAGIC_V3 0x53454233u                /* 0.3.0, 0.2's and 0.1's settings: read once, then saved as SEB4 */
+#define SET_MAGIC_V2 0x53454232u
 #define SET_MAGIC_V1 0x53454231u
 #define G_COUNT_V2 13
 #define NSTEPS 16
@@ -474,7 +475,7 @@ static void note_in(int note, int vel)
                         learn_notes[j] = learn_notes[j - 1];
                         learn_notes[j - 1] = t;
                     }
-                for (i = 0; i < 8; i++)
+                for (i = 0; i < SEB_CHORD_MAX; i++)
                     cur_chord.iv[i] = (int8_t)(i < learn_n ? learn_notes[i] - lo : 0);
                 cur_chord.n = learn_n;
                 cur_chord.type = CH_USER;
@@ -818,6 +819,7 @@ static float pget(int p)
 
 
 /* -------------------------------------------------------------------------------------------------- the UI */
+static uint32_t xr_seen, xr_at;                 /* the render's late blocks seen, and when the last came */
 static struct {
     int page, row[NPAGES];
     int program;
@@ -915,6 +917,25 @@ void app_say(const char *a, const char *b)
 int seb_ble_off(void) { return set.ble_off; }
 
 /* ---------------------------------------------------------------------------------------- presets, store */
+static void apply_arp(void)                     /* a sound with its own arpeggio sets the arpeggiator */
+{
+    if (!(cur_chord.arp & SEB_ARP_SET))
+        return;
+    set.g[G_ARP_MODE] = seb_def_clamp(&GDEFS[G_ARP_MODE], (float)(cur_chord.arp & 7u));
+    set.g[G_ARP_RATE] = seb_def_clamp(&GDEFS[G_ARP_RATE], (float)(cur_chord.arp >> 3 & 7u));
+    set.g[G_ARP_GATE] = seb_def_clamp(&GDEFS[G_ARP_GATE], (float)cur_chord.arp_gate);
+    set.g[G_ARP_OCT] = seb_def_clamp(&GDEFS[G_ARP_OCT], (float)cur_chord.arp_oct);
+    set.g[G_ARP_ON] = cur_chord.arp & SEB_ARP_ON ? 1.0f : 0.0f;
+    ev_push(SEV_ARP, set.g[G_ARP_ON] > 0.5f, 0);
+}
+static void pack_arp(void)                      /* the arpeggiator as it is, kept with the sound being saved */
+{
+    cur_chord.arp = (uint8_t)(SEB_ARP_SET | (set.g[G_ARP_ON] > 0.5f ? SEB_ARP_ON : 0u) |
+                              (uint32_t)set.g[G_ARP_RATE] << 3 | (uint32_t)set.g[G_ARP_MODE]);
+    cur_chord.arp_gate = (uint8_t)set.g[G_ARP_GATE];
+    cur_chord.arp_oct = (uint8_t)set.g[G_ARP_OCT];
+}
+
 static void load_program(int prog)
 {
     char t[24];
@@ -927,8 +948,9 @@ static void load_program(int prog)
         if (cur_chord.type >= CH_COUNT || cur_chord.n > SEB_CHORD_MAX || cur_chord.strum > 100u)
             cur_chord.type = CH_OFF, cur_chord.n = 0, cur_chord.strum = 0;
     } else {                                    /* an empty slot plays INIT */
-        seb_factory_load(1, &cur_chord);
+        seb_factory_load(SEB_FACTORY_COUNT - 1, &cur_chord);
     }
+    apply_arp();
     ui.edited = 0;
     prog_name(prog, t);
     ui.redraw = 1;
@@ -952,11 +974,17 @@ static void settings_defaults(void)
     set.chord.type = CH_OFF;
 }
 
-/* a program number of 0.1 / 0.2 (factory 0..10, then users) in this version's (RBATTY first, 14 factory) */
-static uint8_t old_program(int p, int old_factory)
+/* a program number saved by 0.1, 0.2 or 0.3.0 in this version's numbering: the factory sounds by name (the list was
+ * reordered, INIT last), the user slots after the 20 factory ones */
+static uint8_t old_program(int p, int version)
 {
-    int np = p < old_factory ? p + 1 : SEB_FACTORY_COUNT + (p - old_factory);
-    return (uint8_t)(np < NPROG ? np : 0);
+    static const uint8_t V1[] = {19, 10, 11, 12, 13, 14, 15, 16, 17, 18};          /* INIT, PAD .. DRIFT SEQ */
+    static const uint8_t V2[] = {19, 10, 11, 12, 13, 14, 15, 16, 17, 18, 7};       /* + BRADBURY */
+    static const uint8_t V3[] = {0, 19, 10, 11, 12, 13, 14, 15, 16, 17, 18, 7, 8, 9};   /* RBATTY first, + BRASS, RAIN */
+    const uint8_t *map = version == 1 ? V1 : version == 2 ? V2 : V3;
+    int nf = version == 1 ? 10 : version == 2 ? 11 : 14, np;
+    np = p < nf ? map[p] : SEB_FACTORY_COUNT + (p - nf);
+    return (uint8_t)(np >= 0 && np < NPROG ? np : 0);
 }
 
 static void store_load(void)
@@ -968,8 +996,10 @@ static void store_load(void)
     } u;
     int i, n = plat_store_load(OBJ_SETTINGS, &u, sizeof u);
     settings_defaults();
-    if (n == (int)sizeof u.v3 && u.v3.magic == SET_MAGIC) {
+    if (n == (int)sizeof u.v3 && (u.v3.magic == SET_MAGIC || u.v3.magic == SET_MAGIC_V3)) {
         set = u.v3;
+        if (u.v3.magic == SET_MAGIC_V3)
+            set.program = old_program(u.v3.program, 3);
     } else if (n == (int)sizeof u.v2 && u.v2.magic == SET_MAGIC_V2) {   /* 0.2 */
         set.octave = u.v2.octave;
         set.ble_off = u.v2.ble_off;
@@ -978,12 +1008,12 @@ static void store_load(void)
             set.g[i] = u.v2.g[i];
         for (i = 0; i < NSTEPS; i++)
             set.steps[i] = u.v2.steps[i];
-        set.program = old_program(u.v2.program, 11);
+        set.program = old_program(u.v2.program, 2);
         set.sound = u.v2.sound;
     } else if (n == (int)sizeof u.v1 && u.v1.magic == SET_MAGIC_V1) {   /* 0.1 */
         set.octave = u.v1.octave;
         set.ble_off = u.v1.ble_off & 1u;
-        set.program = old_program(u.v1.program, 10);
+        set.program = old_program(u.v1.program, 1);
         set.sound = u.v1.sound;
     }
     if (set.octave < -2 || set.octave > 2)
@@ -1022,6 +1052,7 @@ static void settings_save(void)
 static void save_to_slot(int slot)
 {
     char t[4];
+    pack_arp();
     seb_preset_pack(&USER_SLOT(slot));
     USER_CHORD(slot) = cur_chord;
     if (plat_store_save(BANK_OBJ[slot / SEB_BANK_SIZE], &banks[slot / SEB_BANK_SIZE], sizeof(user_bank_t)) != 0) {
@@ -1046,6 +1077,7 @@ void app_init(void)
     if (set.sound.magic == SEB_PRESET_MAGIC && seb_preset_unpack(&set.sound) == 0) {
         ui.program = set.program;
         cur_chord = set.chord;
+        apply_arp();
     } else
         load_program(set.program);
     ui.edited = 0;
@@ -1095,10 +1127,18 @@ static void param_turn(int p, int32_t e)
     const seb_param_t *d = pdef(p);
     float v = pget(p), nv;
     int32_t a = e < 0 ? -e : e;
-    if (p == GP(G_CHORD) || p == GP(G_STRUM)) {
-        float lim = p == GP(G_STRUM) ? 100.0f : (float)(CH_COUNT - 1);
-        nv = v + (float)e * (p == GP(G_STRUM) ? (a >= 3 ? 4.0f : a == 2 ? 2.0f : 1.0f) : 1.0f);
-        gset(p - 64, nv < 0.0f ? 0.0f : nv > lim ? lim : nv);
+    if (p == GP(G_CHORD)) {                     /* the voicings in the screen's order */
+        int at = 0, k;
+        for (k = 0; k < CH_COUNT; k++)
+            if (SEB_CHORD_ORDER[k] == cur_chord.type)
+                at = k;
+        at = clamp(at + (int)e, 0, CH_COUNT - 1);
+        gset(G_CHORD, (float)SEB_CHORD_ORDER[at]);
+        return;
+    }
+    if (p == GP(G_STRUM)) {
+        nv = v + (float)e * (a >= 3 ? 4.0f : a == 2 ? 2.0f : 1.0f);
+        gset(G_STRUM, nv < 0.0f ? 0.0f : nv > 100.0f ? 100.0f : nv);
         return;
     }
     float accel = a >= 3 ? 4.0f : a == 2 ? 2.0f : 1.0f;
@@ -1581,7 +1621,14 @@ static void draw_screen(void)
     text_cat(t, "CPU ");
     int_text((int32_t)plat_cpu_pct(), t + 4);
     text_cat(t, "%");
-    cv_text(232 - text_w(&FONT_XS, t), 225, &FONT_XS, t, plat_cpu_pct() > 85u ? T->accent : T->dim);
+    if (xr_seen) {                              /* blocks late since the start (a crackle each): the guard's cue */
+        char b[8];
+        text_cat(t, " X");
+        int_text((int32_t)(xr_seen > 999u ? 999u : xr_seen), b);
+        text_cat(t, b);
+    }
+    cv_text(232 - text_w(&FONT_XS, t), 225, &FONT_XS, t,
+            plat_cpu_pct() > 85u || (xr_at && now - xr_at < 3000u) ? T->accent : T->dim);
 }
 
 static void draw(void)
@@ -1668,10 +1715,26 @@ void app_ui_init(void)
     ui.touched = 0;
 }
 
-/* the voices follow the CPU: past 90 % of the render's budget a voice less, under 60 % for 3 s one more */
+/* the voices follow the CPU: a block late (an xrun: a crackle) or past 90 % of the render's budget, a voice less at
+ * once; 8 s without one and under 70 %, one more every 3 s */
 static void cpu_guard(void)
 {
-    uint32_t pct = plat_cpu_pct();
+    uint32_t pct = plat_cpu_pct(), x = plat_xruns(), now = plat_ms();
+    if (x != xr_seen) {
+        xr_seen = x;
+        xr_at = now ? now : 1u;
+        if (ui.limit > 4) {
+            ui.limit--;
+            seb_voice_limit(ui.limit);
+        }
+        ui.cpu_hot = ui.cpu_cool = 0;
+        ui.redraw = 1;
+        return;
+    }
+    if (xr_at && now - xr_at < 8000u) {
+        ui.cpu_cool = 0;
+        return;
+    }
     if (pct > 90u) {
         if (++ui.cpu_hot > 6 && ui.limit > 2) {
             ui.limit--;
@@ -1679,7 +1742,7 @@ static void cpu_guard(void)
             ui.cpu_hot = 0;
         }
         ui.cpu_cool = 0;
-    } else if (pct < 60u) {
+    } else if (pct < 70u) {
         ui.cpu_hot = 0;
         if (++ui.cpu_cool > 180 && ui.limit < SEB_NUM_VOICES) {
             ui.limit++;

@@ -12,7 +12,7 @@ de trois secondes. N'importe quelle touche, bouton ou encodeur passe directement
 
 ## L'écran
 
-- **En haut** : le numéro du son (F01 à F14 pour l'usine, U01 à U64 pour les tiens), son nom, une étoile quand tu
+- **En haut** : le numéro du son (F01 à F20 pour l'usine, U01 à U64 pour les tiens), son nom, une étoile quand tu
   l'as modifié, le nombre de voix qui jouent, et le tempo quand l'arpégiateur ou le séquenceur tourne.
 - **Les onglets** : PERF, OSC, FILT, ENV, LFO, VOICE, FX, ARP. L'onglet actif est souligné.
 - **La ligne active** : son titre, sa position (« 2/5 ») et ses quatre réglages, tenus par K1 à K4.
@@ -28,7 +28,7 @@ de trois secondes. N'importe quelle touche, bouton ou encodeur passe directement
 | K1 à K4 | les quatre réglages de la ligne ; tourner vite va plus loin |
 | SELECT | la ligne de la page |
 | ALGORITHM | la forme d'onde du DDS 1, depuis n'importe quelle page |
-| PRESET | le son : F01 à F14, puis U01 à U64 |
+| PRESET | le son : F01 à F20, puis U01 à U64 |
 | SAVE | enregistrer : PRESET choisit l'emplacement U01 à U64, SAVE à nouveau écrit ; un bouton de page annule |
 | ARP | l'arpégiateur en marche ou arrêté, et sa page |
 | SEQ | la page du séquenceur ; à nouveau sur cette page : l'enregistrement pas à pas |
@@ -54,11 +54,27 @@ Le clavier est sensible à la vélocité ; appuyer plus fort sur une touche tenu
 
 ![La ligne CHORD de RBATTY](img/screen-osc.png "CHORD") ![Le séquenceur](img/screen-voice.png "SEQ")
 
+## Les sons d'usine
+
+| | | |
+| --- | --- | --- |
+| F01 RBATTY | pad lent, accord VANGEL 2 | F11 BINAURAL PAD |
+| F02 RACHAEL | pad lumineux et doux, accord ADD9 | F12 SUPER LEAD |
+| F03 GAFF | lead qui dérive, vibrato opposé dans chaque oreille | F13 LADDER BASS |
+| F04 PRIS | lead sombre, vibrato tardif, glide | F14 VOWEL KEYS |
+| F05 TYRELL | basse lead arpégée, mineur sur deux octaves | F15 SYNC SCREAM |
+| F06 KOWALSKI | basse courte arpégée, fondamentale et octave | F16 GLASS BELLS |
+| F07 CHEW | effet glacé et cristallin, accord SUS2 | F17 X-MOD METAL |
+| F08 BRADBURY | ton preset, accord VANGELIS | F18 ORGAN BARS |
+| F09 BRASS 80 | cuivre en accord SUS4 | F19 DRIFT SEQ |
+| F10 RAINFALL | verre en quintes et octaves | F20 INIT |
+
 ## Accords
 
-Chaque son a son accord (ligne CHORD de PERF ou d'ARP) : une touche le joue, transposé. Voicings 5TH, OCT+5, SUS2,
-SUS4, MAJ, MIN, MAJ7, MIN7, MIN9, ADD9 et VANGELIS, un voicing ouvert sur deux octaves (fondamentale, quinte,
-neuvième, dixième, douzième) ; STRUM décale les notes de 0 à 100 ms. Ton propre accord : REC sur la ligne CHORD, joue
+Chaque son a son accord (ligne CHORD de PERF ou d'ARP) : une touche le joue, transposé. Voicings OCT, 5TH, OCT+5,
+SUS2, SUS4, MAJ, MIN, MAJ7, MIN7, MIN9, ADD9, VANGELIS, un voicing ouvert sur deux octaves (fondamentale, quinte,
+neuvième, dixième, douzième), et VANGEL 2, sans tierce, qui flotte (fondamentale, quinte, septième majeure,
+neuvième, treizième) ; STRUM décale les notes de 0 à 100 ms. Ton propre accord : REC sur la ligne CHORD, joue
 l'accord (jusqu'à six notes), relâche ; il est gardé à partir de sa note la plus grave, sous le nom USER. SAVE le
 garde avec le son. L'arpégiateur arpège l'accord ; un pas d'une seule note du séquenceur le joue.
 
@@ -67,7 +83,8 @@ fois ; le relâchement du précédent cède sa place. Sans binaural, 12 voix : l
 
 ## Arpégiateur
 
-ARP l'allume ; joue un accord. Modes UP, DOWN, UP-DN, RANDOM et ORDER (l'ordre où tu as joué), divisions de 1/4 à
+ARP l'allume ; joue un accord. Un son peut avoir son propre arpège (TYRELL, KOWALSKI) : il le rappelle quand tu le
+choisis, et SAVE garde l'arpège en cours avec ton son. Modes UP, DOWN, UP-DN, RANDOM et ORDER (l'ordre où tu as joué), divisions de 1/4 à
 1/32 (triolets compris), sur une à quatre octaves. Avec HOLD (PLAY tenu), l'arpège continue touches relâchées ; un
 nouvel accord le remplace.
 
@@ -92,9 +109,11 @@ fréquence garantie par le fabricant de la puce ; si le FM-1 ne démarre pas cor
 
 ## Voix et processeur
 
-Binaural actif : 6 voix, chacune sur deux moteurs. Binaural coupé : 12 voix mono, réparties dans l'espace en
-unisson. Les deux cœurs du FM-1 se partagent les voix. Si la charge dépasse 90 % du budget audio, Sebastian
-retire une voix (la plus ancienne) plutôt que de craquer, et la rend quand la charge redescend.
+Binaural actif : 6 voix, chacune sur deux moteurs. Binaural coupé : 12 voix mono. Les deux cœurs du FM-1 se
+partagent les voix. Une voix reprise alors qu'elle sonne encore s'éteint en 2 ms avant sa nouvelle note : pas de
+clic au changement d'accord. Si un bloc audio arrive en retard (un craquement), Sebastian retire une voix aussitôt
+et la rend quand tout est calme depuis 8 secondes ; le pied de page affiche alors « X » et le nombre de blocs
+en retard depuis le démarrage, en ambre pendant trois secondes.
 
 ## Sauvegarde
 

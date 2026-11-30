@@ -94,7 +94,7 @@ int main(int argc, char **argv)
         int pos, n = SR * 2;
         double t;
         seb_all_notes_off(1);
-        seb_factory_load(1, 0);
+        seb_factory_load(19, 0);                /* INIT */
         seb_set(P_BIN, 0); seb_set(P_DDS1_SUPER, 1); seb_set(P_DDS2_LVL, 0.5f); seb_set(P_DDS1_MORPH, 0.5f);
         seb_set(P_CHORUS, 3); seb_set(P_DMIX, 0.3f);
         for (i = 0; i < 12; i++) seb_note_on(40 + i * 3, 0.9f);
@@ -110,7 +110,7 @@ int main(int argc, char **argv)
         int pos, n = SR * 3, w = 2;
         float hold = 0, sw = 0;
         seb_all_notes_off(1);
-        seb_factory_load(2, 0);
+        seb_factory_load(10, 0);                /* BINAURAL PAD */
         seb_note_on(57, 0.8f); seb_note_on(64, 0.8f);
         for (pos = 0; pos < n; pos += BLOCK) {
             if (pos >= SR / 2 && (pos / BLOCK) % 43 == 0) { w = (w + 5) % 16; seb_set(P_DDS1_WAVE, (float)w); }
@@ -120,6 +120,38 @@ int main(int argc, char **argv)
         for (i = SR / 2 + 1; i < n; i++) sw = fmaxf(sw, fabsf(L[i] - L[i - 1]));
         printf("wave changes: largest sample step %.4f held, %.4f while switching (x%.1f)\n", hold, sw, sw / hold);
         if (sw > hold * 3.0f) ok = 0;
+    }
+    /* chords on 6 binaural voices: each new chord takes voices that still sound (their release): no click */
+    {
+        int pos, n = SR * 4, c;
+        float base = 0, worst = 0;
+        static const int CH[3][5] = {{48, 55, 62, 64, 67}, {53, 60, 67, 69, 72}, {45, 52, 59, 60, 64}};
+        seb_all_notes_off(1);
+        seb_factory_load(0, 0);                 /* RBATTY: Super, long release, 6 binaural voices */
+        seb_set(P_E2A, 0.001f);                 /* a fast attack: the steal's edge is all that could click */
+        seb_set(P_CHORUS, 0); seb_set(P_DMIX, 0); seb_set(P_DRIFT, 0);
+        seb_set(P_DDS1_WAVE, 0); seb_set(P_DDS1_SUPER, 0); seb_set(P_DDS2_LVL, 0);   /* sines: a click stands out */
+        seb_set(P_CUTOFF, 18000); seb_set(P_RES, 0); seb_set(P_ENVAMT, 0); seb_set(P_L1PITCH, 0);
+        for (pos = 0, c = -1; pos < n; pos += BLOCK) {
+            if ((pos == 0 || pos / SR != (pos - BLOCK) / SR) && pos / SR < 3) {
+                if (c >= 0) for (i = 0; i < 5; i++) seb_note_off(CH[c][i]);
+                c++;
+                for (i = 0; i < 5; i++) seb_note_on(CH[c][i], 0.8f);
+            }
+            seb_render(L + pos, R + pos, BLOCK, 0, 0);
+        }
+        /* the second difference: a sum of sines keeps it small, a jump does not */
+        for (i = SR / 2 + 2; i < SR - 64; i++) base = fmaxf(base, fabsf(L[i] - 2 * L[i - 1] + L[i - 2]));
+        for (i = SR - 256; i < SR + 4000; i++) worst = fmaxf(worst, fabsf(L[i] - 2 * L[i - 1] + L[i - 2]));
+        for (i = 2 * SR - 256; i < 2 * SR + 4000; i++) worst = fmaxf(worst, fabsf(L[i] - 2 * L[i - 1] + L[i - 2]));
+        {
+            float att = 0;                      /* the same chord's attack on free voices: what a note's start is */
+            for (i = 2; i < 4000; i++) att = fmaxf(att, fabsf(L[i] - 2 * L[i - 1] + L[i - 2]));
+            printf("chord changes with stolen voices: largest step %.4f; a chord's attack on free voices %.4f (x%.2f)\n",
+                   worst, att, worst / att);
+            if (worst > att * 1.5f) ok = 0;
+        }
+        wav("build/engine_test/steal.wav", L, R, n);
     }
     printf(ok ? "\nALL OK\n" : "\nFAILED\n");
     return ok ? 0 : 1;

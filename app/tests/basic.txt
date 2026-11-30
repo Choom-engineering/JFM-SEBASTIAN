@@ -10,7 +10,7 @@ shot intro_3.png
 wait 1200
 expect intro 0
 expect program 0
-expect chord 11
+expect chord 13
 shot boot.png
 # RBATTY: one key, the VANGELIS chord, strummed: five voices
 wav rbatty.wav
@@ -53,12 +53,12 @@ wait 60
 shot chord_user.png
 tapkey 5
 wait 3000
-turn K1 -12
+turn K1 -20
 wait 40
 expect chord 0
-turn PRESET 2
+turn PRESET 10
 wait 40
-expect program 2
+expect program 10
 key 7 down 100
 key 11 down 100
 key 14 down 100
@@ -98,10 +98,11 @@ turn ALGO 3
 wait 40
 expect wave 5
 shot perform.png
-# presets: Bradbury, the user's, is F12; save it into U01 and start again with it
-turn PRESET 9
+# presets: Bradbury, the user's, is F08; save it into U01 and start again with it
+turn PRESET -3
 wait 40
-expect program 11
+expect program 7
+expect chord 11
 shot bradbury.png
 tap SAVE
 wait 40
@@ -109,14 +110,40 @@ shot saving.png
 tap SAVE
 wait 60
 expect user0 1
-expect program 14
+expect program 20
 reboot
 wait 3200
-expect program 14
+expect program 20
+expect chord 11
 # the arpeggiator: ARP, a chord, its notes one by one at 120 BPM
-turn PRESET -12
+# KOWALSKI: its arpeggio comes with it (root and octave, sixteenths)
+turn PRESET -15
 wait 40
-expect program 2
+expect program 5
+expect arp 1
+wav kowalski.wav
+key 0 down 110
+wait 2000
+shot kowalski.png
+key 0 up
+wait 400
+wavstop
+# TYRELL: up and down in minor over two octaves
+turn PRESET -1
+wait 40
+expect program 4
+expect arp 1
+wav tyrell.wav
+key 3 down 110
+wait 2000
+key 3 up
+wait 400
+wavstop
+# a sound without one turns the arpeggiator off
+turn PRESET 6
+wait 40
+expect program 10
+expect arp 0
 tap ARP
 wait 40
 expect arp 1
@@ -204,7 +231,6 @@ turn K2 -1
 wait 40
 expect theme 0
 # MIDI in: a chord over USB, on the pad
-turn PRESET -1
 wait 3500
 midi 90 3C 64
 midi 90 40 64

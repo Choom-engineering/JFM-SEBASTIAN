@@ -201,7 +201,12 @@ typedef struct {
     uint8_t n_eng, st1, st2;
     float vel, cur, tgt, uni_cents, pan, lv1, lv2, vca;
     uint32_t age;
+    /* a voice taken while it sounds: it fades out over a few control steps first (no click), then plays this note */
+    uint8_t steal, steal_released;
+    int8_t steal_note;
+    float steal_vel;
 } voice_t;
+#define STEAL_STEPS 5u                          /* 5 x 16 samples: 1.8 ms */
 
 static voice_t voices[SEB_NUM_VOICES];
 static uint32_t age_ctr, seed = 0xD3E7u;
@@ -564,6 +569,9 @@ static void engine_step(voice_t *v, engine_t *E, int ear, uint32_t s, float e1, 
     PLAT_FAR(seb_samples)(E, &c, out, out2, m);
 }
 
+static void voice_start(voice_t *v, int note, float vel, int legato);
+static void release_voice(voice_t *v);
+
 /* a voice for a block: n frames added into L / R */
 static void render_voice(voice_t *v, float *L, float *R)
 {
@@ -573,6 +581,28 @@ static void render_voice(voice_t *v, float *L, float *R)
     for (s = 0; s < B.nsub && v->st2 != ST_IDLE; s++) {
         uint32_t m = B.n - off < SEB_CTRL ? B.n - off : SEB_CTRL;
         float e1, e2, target, dv;
+        if (v->steal) {                         /* taken: down to silence, its envelopes held */
+            target = v->vca * (float)(v->steal - 1u) / (float)v->steal;
+            dv = (target - v->vca) / (float)m;
+            if (v->n_eng == 2) {
+                engine_step(v, &v->e[0], 0, s, v->lv1, v->vca, dv, L + off, 0, 1.0f, 1.0f, m);
+                engine_step(v, &v->e[1], 1, s, v->lv1, v->vca, dv, R + off, 0, 1.0f, 1.0f, m);
+            } else {
+                engine_step(v, &v->e[0], 0, s, v->lv1, v->vca, dv, L + off, R + off, gl, gr, m);
+            }
+            v->vca = target;
+            off += m;
+            if (--v->steal == 0) {              /* silent: the new note */
+                int rel = v->steal_released;
+                voice_start(v, v->steal_note, v->steal_vel, 0);
+                if (rel)
+                    release_voice(v);
+                vel_scale = 1.0f - B.vca_vel + B.vca_vel * v->vel;
+                gl = fm_sqrtf(0.5f * (1.0f - v->pan));
+                gr = fm_sqrtf(0.5f * (1.0f + v->pan));
+            }
+            continue;
+        }
         if (B.glide > 0.0f)
             v->cur = v->tgt + B.glide * (v->cur - v->tgt);
         else
@@ -614,6 +644,7 @@ int seb_active_voices(void)
 static void voice_start(voice_t *v, int note, float vel, int legato)
 {
     int e;
+    v->steal = 0;
     v->note = (int8_t)note;
     v->vel = vel;
     v->age = ++age_ctr;
@@ -696,6 +727,18 @@ void seb_note_on(int note, float vel)
         held[nheld++] = (int8_t)note;
     if (mode == 0) {
         voice_t *v = allocate(polyphony());
+        if (v->st2 != ST_IDLE && v->vca > 0.002f) {   /* sounding: it fades out first */
+            v->steal = STEAL_STEPS;
+            v->steal_note = (int8_t)note;
+            v->steal_vel = vel;
+            v->steal_released = 0;
+            v->note = (int8_t)note;             /* (its note-off finds it) */
+            v->age = ++age_ctr;
+            v->sustained = 0;
+            v->uni_cents = 0.0f;
+            v->pan = 0.0f;
+            return;
+        }
         v->uni_cents = 0.0f;
         v->pan = 0.0f;
         voice_start(v, note, vel, 0);
@@ -725,7 +768,12 @@ void seb_note_off(int note)
     if (mode == 0) {
         for (i = 0; i < SEB_NUM_VOICES; i++) {
             voice_t *v = &voices[i];
-            if (v->note == note && v->st2 != ST_IDLE && v->st2 != ST_REL) {
+            if (v->note == note && v->steal) {
+                if (sustain_down)
+                    v->sustained = 1;
+                else
+                    v->steal_released = 1;
+            } else if (v->note == note && v->st2 != ST_IDLE && v->st2 != ST_REL) {
                 if (sustain_down)
                     v->sustained = 1;
                 else
@@ -753,7 +801,10 @@ void seb_sustain(int down)
         for (i = 0; i < SEB_NUM_VOICES; i++)
             if (voices[i].sustained) {
                 voices[i].sustained = 0;
-                release_voice(&voices[i]);
+                if (voices[i].steal)
+                    voices[i].steal_released = 1;
+                else
+                    release_voice(&voices[i]);
             }
 }
 
@@ -764,6 +815,7 @@ void seb_all_notes_off(int hard)
     sustain_down = 0;
     for (i = 0; i < SEB_NUM_VOICES; i++) {
         voices[i].sustained = 0;
+        voices[i].steal = 0;
         if (hard) {
             voices[i].st1 = voices[i].st2 = ST_IDLE;
             voices[i].lv1 = voices[i].lv2 = voices[i].vca = 0.0f;
@@ -937,7 +989,7 @@ void seb_render(float *L, float *R, uint32_t n, seb_cpu2_run_fn run, seb_cpu2_wa
         if (voices[i].st2 != ST_IDLE)
             act[nact++] = (uint8_t)i;
     /* the second core takes the first half of the voices, this one the rest */
-    half = nact / 2u;
+    half = (nact + 1u) / 2u;                    /* the larger half to the second core: this one also has the effects */
     if (run && wait && half) {
         for (i = 0; i < half; i++)
             job_list[i] = act[i];
