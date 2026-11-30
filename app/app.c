@@ -1745,7 +1745,7 @@ static void intro_scene(uint32_t t)
     if (t > 1250u) {
         s[0] = 0;
         text_cat(s, "SEBASTIAN OS");
-        if (strcmp(APP_VERSION, "DEV")) {          /* a release: its number (the simulator's card: none) */
+        if (APP_VERSION[0] != 'D') {         /* a release: its number (DEV, the simulator's card: none) */
             text_cat(s, " ");
             text_cat(s, APP_VERSION);
         }
