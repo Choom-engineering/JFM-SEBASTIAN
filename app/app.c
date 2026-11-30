@@ -91,7 +91,7 @@ static void midi_in(void)                       /* audio interrupt */
     }
 }
 
-static float out_l[APP_BLOCK], out_r[APP_BLOCK];
+static float seb_out_l[APP_BLOCK], seb_out_r[APP_BLOCK];
 static float gain_now;
 
 static int cpu2_run(void (*fn)(uint32_t), uint32_t arg) { return plat_cpu2_run(fn, arg); }
@@ -114,12 +114,12 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     midi_in();
     if (n > APP_BLOCK)
         n = APP_BLOCK;
-    seb_render(out_l, out_r, n, plat_cpu2_on() ? cpu2_run : 0, plat_cpu2_on() ? cpu2_wait : 0);
+    seb_render(seb_out_l, seb_out_r, n, plat_cpu2_on() ? cpu2_run : 0, plat_cpu2_on() ? cpu2_wait : 0);
     dg = (gain - gain_now) / (float)n;          /* MASTER: a ramp across the block, no step */
     for (i = 0; i < n; i++) {
         gain_now += dg;
-        lr[2 * i] = (int32_t)(out_l[i] * gain_now);
-        lr[2 * i + 1] = (int32_t)(out_r[i] * gain_now);
+        lr[2 * i] = (int32_t)(seb_out_l[i] * gain_now);
+        lr[2 * i + 1] = (int32_t)(seb_out_r[i] * gain_now);
     }
     voices_now = seb_active_voices();
 }

@@ -10,6 +10,7 @@
   "install": "https://choom-engineering.github.io/JFM-SEBASTIAN/install/",
   "site": "https://choom-engineering.github.io/JFM-SEBASTIAN/",
   "source": "https://github.com/Choom-engineering/JFM-SEBASTIAN",
+  "screenshot": "app/docs/img/screen.png",
   "hardware": {
     "models": ["FM-1"],
     "flash": ["856014", "B36014"],
