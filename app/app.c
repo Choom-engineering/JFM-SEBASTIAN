@@ -1,45 +1,75 @@
 /* Sebastian FM-1 — Bradbury Apartments Instruments.
- * The app: the panel and the screen around the engine (dsp/seb_engine.c). Part of fm1-base's unity build, after the
- * platform (gfx.c, announce.c and lib/touch in scope).
+ * The app: the panel, the screen, the arpeggiator and the sequencer around the engine (dsp/seb_engine.c). Part of
+ * fm1-base's unity build, after the platform (gfx.c, announce.c and lib/touch in scope).
  *
  * The panel:
  *   page buttons   HOME perform, SEL oscillators, EDIT filter, ENV envelopes, LFO, GLO voice, FX effects
  *                  (the page's button again: its next row)
- *   K1..K4         the four parameters of the row shown;  SELECT  the row
- *   ALGORITHM      DDS 1's wave, on any page;             PRESET  the sound (F01..F10 factory, U01..U16 yours)
+ *   ARP            the arpeggiator on / off, and its page;   SEQ  the sequencer's page, again: step recording
+ *   PLAY           the sequence plays / stops; held a second: HOLD (notes, or the arpeggio, latched)
+ *   K1..K4         the four settings of the row shown;  SELECT  the row
+ *   ALGORITHM      DDS 1's wave, on any page;           PRESET  the sound (F01..F11 factory, U01..U16 yours)
  *   SAVE           save: PRESET picks the user slot, SAVE again writes it, any page button cancels
- *   PLAY           HOLD (the notes stay until PLAY again)
  *   OCT- / OCT+    the keys' octave;  REC held 1 s  Bluetooth MIDI on / off;  MASTER  volume
- * MIDI in (USB, TRS, Bluetooth, any channel): notes, pitch bend, mod wheel, sustain, all notes off. The keys also go
- * out over USB and Bluetooth. */
+ * Step recording (SEQ twice): play a note or a chord, release, it is the next step; PLAY puts a rest; SEQ ends it.
+ * While a sequence plays, a key transposes it. MIDI in (USB, TRS, Bluetooth, any channel): notes, bend, mod wheel,
+ * sustain, all notes off, and the clock with start / stop (SYNC AUTO or MIDI). The keys go out over USB and BLE. */
 #include "fastmath.h"
 #include "seb_engine.h"
 #include "seb_presets.h"
 #include "logo.h"
 
-/* ------------------------------------------------------------------------------------------------- colours */
-#define K_PANEL RGB(233, 234, 236)
-#define K_HAIR RGB(180, 184, 189)
-#define K_TRACK RGB(198, 201, 205)
-#define K_TEXT RGB(43, 45, 48)
-#define K_DARK RGB(31, 33, 36)
-#define K_DIM RGB(110, 114, 120)
-#define K_FACE RGB(250, 250, 251)
-#define K_RED RGB(216, 50, 43)
-#define K_VFD_BG RGB(11, 12, 13)
-#define K_VFD RGB(56, 232, 176)
-#define K_VFD_DIM RGB(30, 128, 98)
+/* ----------------------------------------------------------------------------------- the app's own settings */
+enum { G_ARP_ON, G_ARP_MODE, G_ARP_RATE, G_ARP_OCT, G_ARP_GATE, G_TEMPO, G_SYNC, G_SEQ_LEN, G_SEQ_RATE, G_SEQ_GATE,
+       G_SWING, G_THEME, G_TURBO, G_COUNT };
+#define GP(g) (64 + (g))                        /* a row's slot: engine parameters below 64, these above */
 
-/* ------------------------------------------------------------------------------------------------ settings */
-#define SET_MAGIC 0x53454231u                   /* "SEB1" */
+static const char *const ARP_MODES[] = {"UP", "DOWN", "UP-DN", "RANDOM", "ORDER"};
+static const char *const RATES[] = {"1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"};
+static const uint8_t RATE_TICKS[] = {24, 12, 8, 6, 4, 3};   /* at 24 per quarter note */
+static const char *const SYNCS[] = {"AUTO", "INT", "MIDI"};
+static const char *const THEMES[] = {"DARK", "LIGHT"};
+static const char *const TURBOS[] = {"360MHZ", "396MHZ"};
+static const char *const ONOFF2[] = {"OFF", "ON"};
+
+static const seb_param_t GDEFS[G_COUNT] = {
+    {"arpOn", "ARP", PT_BOOL, U_NONE, 0, 1, 0, 1, ONOFF2},
+    {"arpMode", "MODE", PT_CHOICE, U_NONE, 0, 4, 0, 1, ARP_MODES},
+    {"arpRate", "RATE", PT_CHOICE, U_NONE, 0, 5, 3, 1, RATES},
+    {"arpOct", "OCTAVES", PT_FLOAT, U_INT, 1, 4, 1, 1, 0},
+    {"arpGate", "GATE", PT_FLOAT, U_PCT, 10, 100, 60, 1, 0},
+    {"tempo", "TEMPO", PT_FLOAT, U_BPM, 40, 240, 120, 1, 0},
+    {"sync", "SYNC", PT_CHOICE, U_NONE, 0, 2, 0, 1, SYNCS},
+    {"seqLen", "LENGTH", PT_FLOAT, U_INT, 1, 16, 16, 1, 0},
+    {"seqRate", "RATE", PT_CHOICE, U_NONE, 0, 5, 3, 1, RATES},
+    {"seqGate", "GATE", PT_FLOAT, U_PCT, 10, 100, 70, 1, 0},
+    {"swing", "SWING", PT_FLOAT, U_PCT, 50, 75, 50, 1, 0},
+    {"theme", "THEME", PT_CHOICE, U_NONE, 0, 1, 0, 1, THEMES},
+    {"turbo", "CPU", PT_CHOICE, U_NONE, 0, 1, 0, 1, TURBOS},
+};
+
+/* ---------------------------------------------------------------------------------------------- settings */
+#define SET_MAGIC 0x53454232u                   /* "SEB2" */
+#define SET_MAGIC_V1 0x53454231u                /* 0.1's settings: read once, then saved as SEB2 */
+#define NSTEPS 16
+typedef struct {
+    uint8_t note[4];                            /* 0: none */
+    uint8_t vel, n;                             /* n 0: a rest */
+} seq_step_t;
 typedef struct {
     uint32_t magic;
-    int8_t octave;                              /* -2 .. +2 */
-    uint8_t ble_off;
-    uint8_t program;                            /* 0..9 factory, 10..25 user */
-    uint8_t rsv;
+    int8_t octave;
+    uint8_t ble_off, program, turbo;            /* turbo: byte 7, read at boot (app_cpu_396), before anything else */
+    float g[G_COUNT];
+    seq_step_t steps[NSTEPS];
     seb_preset_t sound;                         /* the sound as it was saved */
 } settings_t;
+typedef struct {
+    uint32_t magic;
+    int8_t octave;
+    uint8_t ble_off, program, rsv;
+    seb_preset_t sound;
+} settings_v1_t;
 static settings_t set;
 
 typedef struct {
@@ -49,45 +79,421 @@ static user_bank_t bank;
 
 #define NPROG (SEB_FACTORY_COUNT + SEB_USER_COUNT)
 
-/* ----------------------------------------------------------------------------- notes: panel -> the render */
-/* the keys are read in the main loop and the engine plays in the audio interrupt: a one-way ring between them */
-enum { SEV_ON = 1, SEV_OFF, SEV_ALL_OFF, SEV_HOLD };
+int app_cpu_396(void)                           /* at the start, before the platform's set-up: the saved choice */
+{
+    uint8_t h[8];
+    uint32_t m;
+    if (plat_store_head(OBJ_SETTINGS, h, sizeof h) != (int)sizeof h)
+        return 0;
+    m = (uint32_t)h[0] | (uint32_t)h[1] << 8 | (uint32_t)h[2] << 16 | (uint32_t)h[3] << 24;
+    return m == SET_MAGIC && h[7] == 1u;
+}
+
+/* ------------------------------------------------------------------------------------------------ themes */
+typedef struct {
+    uint16_t bg, hdr_bg, hdr_line, hdr_code, hdr_name, hdr_dim, hair, track, text, strong, dim, face, face_edge,
+        index, accent, arc, cap, cap_edge, cap_hot, led_on, led_off;
+} theme_t;
+static const theme_t THEME_DARK = {           /* black, white type, one sodium-amber accent */
+    RGB(4, 5, 6), RGB(4, 5, 6), RGB(38, 40, 44), RGB(255, 150, 54), RGB(242, 240, 234), RGB(110, 106, 100),
+    RGB(38, 40, 44), RGB(46, 48, 52), RGB(206, 206, 202), RGB(244, 243, 238), RGB(106, 110, 116),
+    RGB(18, 19, 21), RGB(74, 76, 82), RGB(244, 243, 238), RGB(255, 150, 54), RGB(232, 231, 226),
+    RGB(28, 30, 33), RGB(70, 72, 78), RGB(28, 30, 33), RGB(255, 150, 54), RGB(58, 38, 22)};
+static const theme_t THEME_LIGHT = {          /* the plugin's facade: panel, charcoal, red dot, green VFD */
+    RGB(233, 234, 236), RGB(11, 12, 13), RGB(11, 12, 13), RGB(30, 128, 98), RGB(56, 232, 176), RGB(30, 128, 98),
+    RGB(180, 184, 189), RGB(198, 201, 205), RGB(43, 45, 48), RGB(31, 33, 36), RGB(110, 114, 120),
+    RGB(250, 250, 251), RGB(180, 184, 189), RGB(31, 33, 36), RGB(216, 50, 43), RGB(43, 45, 48),
+    RGB(52, 54, 58), RGB(27, 28, 30), RGB(216, 50, 43), RGB(216, 50, 43), RGB(110, 40, 36)};
+static const theme_t *T = &THEME_DARK;
+
+static uint16_t mix565(uint16_t a, uint16_t b, float t)   /* a .. b */
+{
+    int32_t ar = a >> 11, ag = (a >> 5) & 63, ab = a & 31, br = b >> 11, bg = (b >> 5) & 63, bb = b & 31;
+    if (t <= 0.0f)
+        return a;
+    if (t >= 1.0f)
+        return b;
+    return (uint16_t)((ar + (int32_t)((float)(br - ar) * t)) << 11 | (ag + (int32_t)((float)(bg - ag) * t)) << 5 |
+                      (ab + (int32_t)((float)(bb - ab) * t)));
+}
+
+/* ------------------------------------------------------------------------------- events: panel -> render */
+/* the keys and buttons are read in the main loop, the engine, the arpeggiator and the sequencer run in the audio
+ * interrupt: a one-way ring between them */
+enum { SEV_ON = 1, SEV_OFF, SEV_ALL_OFF, SEV_HOLD, SEV_PLAY, SEV_REC, SEV_ARP };
 static volatile uint32_t ev_ring[64];
 static volatile uint32_t ev_w, ev_r;
 static void ev_push(uint32_t type, uint32_t a, uint32_t b)
 {
     uint32_t w = ev_w;
     if (w - ev_r >= 64u)
-        return;                                 /* full: dropped (64 events in one block) */
+        return;
     ev_ring[w & 63u] = type | a << 8 | b << 16;
     ev_w = w + 1u;
 }
 
-static volatile uint32_t midi_count;
+/* --------------------------------------------------------------------- the clock, arpeggiator, sequencer */
+/* all in the render's context: the notes they play land on the sample (the block is split at each event) */
 static volatile int32_t voices_now;
-static uint8_t hold_on;
+static volatile uint8_t hold_on, arp_on, seq_playing, seq_rec;
+static volatile int8_t seq_pos_shown = -1, rec_pos;
+static int8_t pool[16], npool;                  /* the arpeggio's notes, in the order played */
+static uint8_t pool_vel = 100;
+static int keys_down;
+static int arp_idx, arp_dir = 1, arp_note = -1;
+static uint32_t arp_tick, seq_tick;
+static int32_t arp_off_in = -1, seq_off_in = -1, seq_on_in = -1;
+static int seq_pos, seq_transpose;
+static int8_t seq_sounding[4];
+static int seq_nsounding;
+static int pending_step = -1;
+static uint8_t rec_chord[4], rec_n, rec_vel;
+static float tick_phase;                        /* samples until the next internal tick */
+static uint32_t ext_pending, ext_seen_at, sample_now;
+static float ext_spt;                           /* samples per MIDI clock tick, measured */
+static uint32_t ext_last_at;
 
+static float spt_internal(void) { return SEB_SR * 60.0f / (set.g[G_TEMPO] * 24.0f); }
+static int use_ext(void)
+{
+    int s = (int)set.g[G_SYNC];
+    if (s == 2)
+        return 1;
+    return s == 0 && ext_seen_at != 0u && sample_now - ext_seen_at < 22050u;
+}
+static float spt_now(void) { return use_ext() && ext_spt > 1.0f ? ext_spt : spt_internal(); }
+
+static void arp_release(void)
+{
+    if (arp_note >= 0)
+        seb_note_off(arp_note);
+    arp_note = -1;
+    arp_off_in = -1;
+}
+static void seq_release(void)
+{
+    int i;
+    for (i = 0; i < seq_nsounding; i++)
+        seb_note_off(seq_sounding[i]);
+    seq_nsounding = 0;
+    seq_off_in = -1;
+}
+
+static int seq_has_notes(void)
+{
+    int i, len = (int)set.g[G_SEQ_LEN];
+    for (i = 0; i < len && i < NSTEPS; i++)
+        if (set.steps[i].n)
+            return 1;
+    return 0;
+}
+static int seq_base(void)
+{
+    int i;
+    for (i = 0; i < NSTEPS; i++)
+        if (set.steps[i].n)
+            return set.steps[i].note[0];
+    return 60;
+}
+
+static void seq_play_step(int st)
+{
+    const seq_step_t *s = &set.steps[st];
+    int i;
+    seq_release();
+    for (i = 0; i < s->n && i < 4; i++) {
+        int note = s->note[i] + seq_transpose;
+        if (note < 0 || note > 127)
+            continue;
+        seb_note_on(note, (float)s->vel / 127.0f);
+        seq_sounding[seq_nsounding++] = (int8_t)note;
+    }
+    if (seq_nsounding)
+        seq_off_in = (int32_t)(spt_now() * (float)RATE_TICKS[(int)set.g[G_SEQ_RATE]] * set.g[G_SEQ_GATE] * 0.01f);
+}
+
+static void seq_start(void)
+{
+    if (!seq_has_notes())
+        return;
+    arp_release();
+    seq_playing = 1;
+    seq_pos = 0;
+    seq_tick = 0;
+    tick_phase = 0.0f;
+}
+static void seq_stop(void)
+{
+    seq_playing = 0;
+    seq_on_in = -1;
+    pending_step = -1;
+    seq_release();
+    seq_pos_shown = -1;
+}
+
+static void seq_tick_fn(void)
+{
+    int div = RATE_TICKS[(int)set.g[G_SEQ_RATE]], len = (int)set.g[G_SEQ_LEN];
+    if (seq_tick % (uint32_t)div == 0u) {
+        int st = seq_pos % len;
+        float swing = (set.g[G_SWING] - 50.0f) * 0.02f;   /* 0 .. 0.5 of a step */
+        seq_pos_shown = (int8_t)st;
+        if ((st & 1) && swing > 0.0f) {         /* the off-beats late */
+            seq_release();
+            pending_step = st;
+            seq_on_in = (int32_t)(spt_now() * (float)div * swing);
+            if (seq_on_in < 1)
+                seq_on_in = 1;
+        } else {
+            seq_play_step(st);
+        }
+        seq_pos = (st + 1) % len;
+    }
+    seq_tick++;
+}
+
+static uint32_t arp_rng = 0x2545F491u;
+static void arp_tick_fn(void)
+{
+    int div = RATE_TICKS[(int)set.g[G_ARP_RATE]];
+    if (arp_tick % (uint32_t)div == 0u && npool > 0) {
+        int8_t list[16];
+        int i, j, n = npool, oct = (int)set.g[G_ARP_OCT], total, mode = (int)set.g[G_ARP_MODE], note;
+        for (i = 0; i < n; i++)
+            list[i] = pool[i];
+        if (mode != 4)                           /* sorted, but in ORDER */
+            for (i = 1; i < n; i++)
+                for (j = i; j > 0 && list[j - 1] > list[j]; j--) {
+                    int8_t t = list[j];
+                    list[j] = list[j - 1];
+                    list[j - 1] = t;
+                }
+        total = n * oct;
+        switch (mode) {
+        case 1: arp_idx = ((arp_idx - 1) % total + total) % total; break;
+        case 2:
+            if (total == 1) {
+                arp_idx = 0;
+            } else {
+                arp_idx += arp_dir;
+                if (arp_idx >= total) { arp_dir = -1; arp_idx = total - 2; }
+                if (arp_idx < 0) { arp_dir = 1; arp_idx = 1; }
+            }
+            break;
+        case 3:
+            arp_rng ^= arp_rng << 13; arp_rng ^= arp_rng >> 17; arp_rng ^= arp_rng << 5;
+            arp_idx = (int)(arp_rng % (uint32_t)total);
+            break;
+        default: arp_idx = (arp_idx + 1) % total;
+        }
+        note = list[arp_idx % n] + 12 * (arp_idx / n);
+        arp_release();
+        if (note <= 127) {
+            seb_note_on(note, (float)pool_vel / 127.0f);
+            arp_note = note;
+            arp_off_in = (int32_t)(spt_now() * (float)div * set.g[G_ARP_GATE] * 0.01f);
+            if (arp_off_in < 1)
+                arp_off_in = 1;
+        }
+    }
+    arp_tick++;
+}
+
+static void on_tick(void)
+{
+    if (seq_playing)
+        seq_tick_fn();
+    else if (arp_on && npool > 0)
+        arp_tick_fn();
+}
+
+static void pool_add(int note, int vel)
+{
+    int i;
+    for (i = 0; i < npool; i++)
+        if (pool[i] == note)
+            return;
+    if (npool >= 16)
+        return;
+    if (npool == 0) {                            /* a new arpeggio starts now */
+        arp_idx = (int)set.g[G_ARP_MODE] == 1 ? 0 : -1;
+        arp_dir = 1;
+        arp_tick = 0;
+        if (!use_ext())
+            tick_phase = 0.0f;
+    }
+    pool[npool++] = (int8_t)note;
+    pool_vel = (uint8_t)vel;
+}
+static void pool_remove(int note)
+{
+    int i;
+    for (i = 0; i < npool; i++)
+        if (pool[i] == note) {
+            for (; i < npool - 1; i++)
+                pool[i] = pool[i + 1];
+            npool--;
+            break;
+        }
+    if (npool == 0)
+        arp_release();
+}
+
+/* a note from the keys or MIDI in: played, or the arpeggio's, the sequence's transpose, or a step being recorded */
+static void note_in(int note, int vel)
+{
+    if (vel)
+        keys_down++;
+    else if (keys_down > 0)
+        keys_down--;
+    if (seq_rec) {
+        if (vel) {
+            int i;
+            seb_note_on(note, (float)vel / 127.0f);
+            for (i = 0; i < rec_n; i++)
+                if (rec_chord[i] == note)
+                    break;
+            if (i == rec_n && rec_n < 4) {
+                rec_chord[rec_n++] = (uint8_t)note;
+                rec_vel = (uint8_t)vel;
+            }
+        } else {
+            seb_note_off(note);
+            if (keys_down == 0 && rec_n && rec_pos < NSTEPS) {   /* the chord released: it is the step */
+                seq_step_t *s = &set.steps[(int)rec_pos];
+                int i;
+                for (i = 0; i < 4; i++)
+                    s->note[i] = i < rec_n ? rec_chord[i] : 0;
+                s->n = rec_n;
+                s->vel = rec_vel;
+                rec_pos++;
+                set.g[G_SEQ_LEN] = (float)rec_pos;
+                rec_n = 0;
+            }
+        }
+    } else if (seq_playing) {
+        if (vel)
+            seq_transpose = note - seq_base();
+    } else if (arp_on) {
+        if (vel) {
+            if (hold_on && keys_down == 1) {    /* latched: a new chord after all keys were up replaces it */
+                npool = 0;
+                arp_release();
+            }
+            pool_add(note, vel);
+        } else if (!hold_on) {
+            pool_remove(note);
+        }
+    } else if (vel) {
+        seb_note_on(note, (float)vel / 127.0f);
+    } else {
+        seb_note_off(note);
+    }
+}
+
+static void all_off(int hard)
+{
+    seb_all_notes_off(hard);
+    npool = 0;
+    keys_down = 0;
+    arp_note = -1;
+    arp_off_in = -1;
+    seq_nsounding = 0;
+    seq_off_in = -1;
+}
+
+static volatile uint32_t midi_count;
 static void midi_in(void)                       /* audio interrupt */
 {
     uint32_t pkt;
     int port;
     while (plat_midi_in(&pkt, &port)) {
         uint32_t st = (pkt >> 8) & 0xFFu, d1 = (pkt >> 16) & 0x7Fu, d2 = pkt >> 24 & 0x7Fu, kind = st & 0xF0u;
+        if (st == 0xF8u) {                      /* the clock: 24 a quarter note */
+            if (ext_last_at && sample_now > ext_last_at) {
+                float d = (float)(sample_now - ext_last_at) / (float)(ext_pending + 1u);
+                ext_spt = ext_spt > 0.0f ? ext_spt + (d - ext_spt) * 0.1f : d;
+            }
+            ext_last_at = sample_now;
+            ext_seen_at = sample_now ? sample_now : 1u;
+            ext_pending++;
+            continue;
+        }
+        if ((int)set.g[G_SYNC] != 1 && (st == 0xFAu || st == 0xFCu)) {   /* start / stop from the clock's master */
+            if (st == 0xFAu)
+                seq_start();
+            else
+                seq_stop();
+            continue;
+        }
         if (st >= 0xF0u)
-            continue;                           /* clock, sensing, SysEx */
+            continue;
         midi_count++;
         if (kind == 0x90u && d2)
-            seb_note_on((int)d1, (float)d2 / 127.0f);
+            note_in((int)d1, (int)d2);
         else if (kind == 0x80u || kind == 0x90u)
-            seb_note_off((int)d1);
+            note_in((int)d1, 0);
         else if (kind == 0xE0u)
             seb_pitch_bend(((float)(d1 | d2 << 7) - 8192.0f) / 8192.0f);
         else if (kind == 0xB0u && d1 == 1u)
             seb_mod_wheel((float)d2 / 127.0f);
         else if (kind == 0xB0u && d1 == 64u)
-            seb_sustain(d2 >= 64u || hold_on);
+            seb_sustain(d2 >= 64u || (hold_on && !arp_on));
         else if (kind == 0xB0u && (d1 == 120u || d1 == 123u))
-            seb_all_notes_off(d1 == 120u);
+            all_off(d1 == 120u);
+    }
+}
+
+static void event(uint32_t e)
+{
+    uint32_t a = e >> 8 & 0xFFu, b = e >> 16 & 0xFFu;
+    switch (e & 0xFFu) {
+    case SEV_ON: note_in((int)a, (int)b); break;
+    case SEV_OFF: note_in((int)a, 0); break;
+    case SEV_ALL_OFF: all_off((int)a); break;
+    case SEV_HOLD:
+        hold_on = (uint8_t)a;
+        seb_sustain((int)a && !arp_on);
+        if (!a && arp_on && keys_down == 0) {   /* unlatched with no key down: the arpeggio stops */
+            npool = 0;
+            arp_release();
+        }
+        break;
+    case SEV_PLAY:
+        if (seq_rec) {
+            if (rec_pos < NSTEPS) {             /* recording: PLAY is a rest */
+                set.steps[(int)rec_pos].n = 0;
+                rec_pos++;
+                set.g[G_SEQ_LEN] = (float)rec_pos;
+            }
+        } else if (seq_playing) {
+            seq_stop();
+        } else {
+            seq_start();
+        }
+        break;
+    case SEV_REC:
+        if (a) {
+            seq_stop();
+            arp_release();
+            npool = 0;
+            seq_transpose = 0;
+            rec_pos = 0;
+            rec_n = 0;
+            keys_down = 0;
+            seq_rec = 1;
+        } else {
+            seq_rec = 0;
+        }
+        break;
+    case SEV_ARP:
+        arp_on = (uint8_t)a;
+        if (!a) {
+            npool = 0;
+            arp_release();
+        }
+        seb_sustain(hold_on && !arp_on);
+        break;
     }
 }
 
@@ -97,24 +503,78 @@ static float gain_now;
 static int cpu2_run(void (*fn)(uint32_t), uint32_t arg) { return plat_cpu2_run(fn, arg); }
 static int cpu2_wait(void) { return plat_cpu2_wait(); }
 
+static void due(void)                           /* the timers that reached 0 */
+{
+    if (arp_off_in == 0)
+        arp_release();
+    if (seq_off_in == 0)
+        seq_release();
+    if (seq_on_in == 0) {
+        seq_on_in = -1;
+        if (pending_step >= 0)
+            seq_play_step(pending_step);
+        pending_step = -1;
+    }
+}
+
+static void count_down(int32_t *t, uint32_t k)
+{
+    if (*t > 0)
+        *t = *t > (int32_t)k ? *t - (int32_t)k : 0;
+}
+
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
-    uint32_t i;
+    uint32_t i, pos = 0;
     float gain = (float)master_q12 / 4096.0f * 8388000.0f, dg;
-    while (ev_r != ev_w) {                      /* the panel's notes */
-        uint32_t e = ev_ring[ev_r & 63u], a = e >> 8 & 0xFFu, b = e >> 16 & 0xFFu;
-        switch (e & 0xFFu) {
-        case SEV_ON: seb_note_on((int)a, (float)b / 127.0f); break;
-        case SEV_OFF: seb_note_off((int)a); break;
-        case SEV_ALL_OFF: seb_all_notes_off((int)a); break;
-        case SEV_HOLD: seb_sustain((int)a); break;
-        }
+    int ext, clocked;
+    while (ev_r != ev_w) {
+        event(ev_ring[ev_r & 63u]);
         ev_r++;
     }
     midi_in();
     if (n > APP_BLOCK)
         n = APP_BLOCK;
-    seb_render(seb_out_l, seb_out_r, n, plat_cpu2_on() ? cpu2_run : 0, plat_cpu2_on() ? cpu2_wait : 0);
+    ext = use_ext();
+    clocked = seq_playing || (arp_on && npool > 0);
+    if (ext) {                                  /* MIDI clock: its ticks at the block's start */
+        while (ext_pending) {
+            ext_pending--;
+            if (clocked)
+                on_tick();
+        }
+    } else {
+        ext_pending = 0;
+    }
+    /* the block, cut where a tick or a timer falls */
+    while (pos < n) {
+        uint32_t k = n - pos;
+        due();
+        if (!ext && clocked) {
+            if (tick_phase <= 0.0f) {
+                on_tick();
+                tick_phase += spt_internal();
+                due();
+            }
+            if ((uint32_t)tick_phase + 1u < k)
+                k = (uint32_t)tick_phase + 1u;
+        }
+        if (arp_off_in > 0 && (uint32_t)arp_off_in < k) k = (uint32_t)arp_off_in;
+        if (seq_off_in > 0 && (uint32_t)seq_off_in < k) k = (uint32_t)seq_off_in;
+        if (seq_on_in > 0 && (uint32_t)seq_on_in < k) k = (uint32_t)seq_on_in;
+        if (k == 0)
+            k = 1;
+        seb_render(seb_out_l + pos, seb_out_r + pos, k, plat_cpu2_on() ? cpu2_run : 0, plat_cpu2_on() ? cpu2_wait : 0);
+        pos += k;
+        count_down(&arp_off_in, k);
+        count_down(&seq_off_in, k);
+        count_down(&seq_on_in, k);
+        if (!ext && clocked)
+            tick_phase -= (float)k;
+        clocked = seq_playing || (arp_on && npool > 0);
+    }
+    due();
+    sample_now += n;
     dg = (gain - gain_now) / (float)n;          /* MASTER: a ramp across the block, no step */
     for (i = 0; i < n; i++) {
         gain_now += dg;
@@ -124,66 +584,80 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     voices_now = seb_active_voices();
 }
 
-void app_panic(void) { ev_push(SEV_ALL_OFF, 1, 0); seb_all_notes_off(1); }
+void app_panic(void)
+{
+    ev_push(SEV_ALL_OFF, 1, 0);
+    seb_all_notes_off(1);
+}
 
 /* --------------------------------------------------------------------------------------------- the pages */
 typedef struct {
     const char *title;
-    int8_t p[4];                                /* the parameters on K1..K4; -1: none */
+    int8_t p[4];                                /* the settings on K1..K4: an engine parameter, GP(g), or -1 */
 } row_t;
 typedef struct {
-    const char *tab, *name;
+    const char *tab;
     uint8_t button, nrows;
     row_t rows[5];
 } page_t;
 
 static const page_t PAGES[] = {
-    {"PERF", "PERFORM", B_HOME, 3,
+    {"PERF", B_HOME, 3,
      {{"PERFORM", {P_CUTOFF, P_RES, P_ENVAMT, P_DDS1_SDET}},
       {"SPACE", {P_BINDET, P_DRIFT, P_CHORUS, P_DMIX}},
       {"SHAPE", {P_E2A, P_E2R, P_L1RATE, P_L1FILT}}}},
-    {"OSC", "OSCILLATORS", B_SEL, 5,
+    {"OSC", B_SEL, 5,
      {{"DDS 1", {P_DDS1_WAVE, P_DDS1_MORPH, P_DDS1_OCT, P_DDS1_LVL}},
       {"SUPER / RING", {P_DDS1_SUPER, P_DDS1_SDET, P_DDS1_SMIX, P_RING}},
       {"DDS 2", {P_DDS2_SHAPE, P_DDS2_OCT, P_DDS2_COARSE, P_DDS2_FINE}},
       {"DDS 2 MOD", {P_DDS2_PW, P_DDS2_SYNC, P_DDS2_LVL, P_XMOD}},
       {"PITCH ENV", {P_E1PITCH, -1, -1, -1}}}},
-    {"FILT", "FILTER", B_EDIT, 2,
+    {"FILT", B_EDIT, 2,
      {{"HPF / LADDER", {P_HPF, P_CUTOFF, P_RES, P_ENVAMT}},
       {"TRACKING", {P_KEYTRK, P_SAT, P_VCFVEL, -1}}}},
-    {"ENV", "ENVELOPES", B_ENV, 3,
+    {"ENV", B_ENV, 3,
      {{"ENV 1 - VCF", {P_E1A, P_E1D, P_E1S, P_E1R}},
       {"ENV 2 - VCA", {P_E2A, P_E2D, P_E2S, P_E2R}},
       {"VELOCITY", {P_VCFVEL, P_VCAVEL, -1, -1}}}},
-    {"LFO", "LFO", B_LFO, 4,
+    {"LFO", B_LFO, 4,
      {{"LFO 1", {P_L1RATE, P_L1SHAPE, P_L1PITCH, P_L1FILT}},
       {"LFO 1 MORE", {P_L1DELAY, P_L1FADE, P_L1PW, P_L1SYNC}},
       {"LFO 2", {P_L2RATE, P_L2SHAPE, P_L2PITCH, P_L2MORPH}},
       {"LFO 2 MORE", {P_L2PW, -1, -1, -1}}}},
-    {"VOICE", "VOICE", B_GLO, 3,
+    {"VOICE", B_GLO, 3,
      {{"BINAURAL", {P_BIN, P_BINDET, P_BINFILT, P_BINLFO}},
       {"VOICING", {P_MODE, P_UNIDET, P_GLIDE, P_DRIFT}},
-      {"CONTROL", {P_BEND, -1, -1, -1}}}},
-    {"FX", "EFFECTS", B_FX, 2,
+      {"SYSTEM", {P_BEND, GP(G_THEME), GP(G_TURBO), -1}}}},
+    {"FX", B_FX, 2,
      {{"DRIVE / CHORUS", {P_DRIVE, P_CHORUS, P_DMIX, P_MASTER}},
       {"DELAY", {P_DTIME, P_DFB, P_DTONE, P_DPP}}}},
+    {"ARP", B_ARP, 3,
+     {{"ARPEGGIATOR", {GP(G_ARP_ON), GP(G_ARP_MODE), GP(G_ARP_RATE), GP(G_ARP_OCT)}},
+      {"GATE / CLOCK", {GP(G_ARP_GATE), GP(G_TEMPO), GP(G_SYNC), -1}},
+      {"SEQUENCER", {GP(G_SEQ_LEN), GP(G_SEQ_RATE), GP(G_SEQ_GATE), GP(G_SWING)}}}},
 };
 #define NPAGES ((int)(sizeof PAGES / sizeof PAGES[0]))
+#define PG_ARP 7
+#define ROW_SEQ 2
+
+static const seb_param_t *pdef(int p) { return p >= 64 ? &GDEFS[p - 64] : &SEB_PARAMS[p]; }
+static float pget(int p) { return p >= 64 ? set.g[p - 64] : seb_get(p); }
 
 /* -------------------------------------------------------------------------------------------------- the UI */
 static struct {
     int page, row[NPAGES];
-    int program;                                /* 0..NPROG-1 */
-    int edited;                                 /* the sound differs from its preset */
-    int saving, save_slot;                      /* SAVE pressed: choosing the user slot */
+    int program;
+    int edited;
+    int saving, save_slot;
     char msg[2][24];
     uint32_t msg_until;
-    uint32_t keys, btn, rec_t;
-    uint8_t vel[NKEYS], prs[NKEYS];
-    int32_t key_note[NKEYS];                    /* the note each held key started (the octave may change meanwhile) */
-    uint8_t redraw;
-    uint32_t last_draw;
+    uint32_t keys, btn, rec_t, play_t;
+    int32_t key_note[NKEYS];
+    uint8_t redraw, touched;
+    uint32_t last_draw, sys_save_at;
     int cpu_hot, cpu_cool, limit;
+    uint32_t intro_t0;
+    uint8_t intro;
 } ui;
 
 static void text_cat(char *d, const char *s)
@@ -208,13 +682,24 @@ static void int_text(int32_t v, char *b)
         *b++ = t[--n];
     *b = 0;
 }
-static void prog_code(int prog, char *b)        /* "F02", "U11" */
+static void prog_code(int prog, char *b)
 {
     int i = prog < SEB_FACTORY_COUNT ? prog + 1 : prog - SEB_FACTORY_COUNT + 1;
     b[0] = prog < SEB_FACTORY_COUNT ? 'F' : 'U';
     b[1] = (char)('0' + i / 10);
     b[2] = (char)('0' + i % 10);
     b[3] = 0;
+}
+static void note_name(int note, char *b)
+{
+    static const char *const N[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+    char o[6];
+    b[0] = 0;
+    if (note < 0 || note > 127)
+        return;
+    text_cat(b, N[note % 12]);
+    int_text(note / 12 - 1, o);
+    text_cat(b, o);
 }
 static int user_valid(int slot) { return bank.slot[slot].magic == SEB_PRESET_MAGIC; }
 static void prog_name(int prog, char *b)
@@ -262,7 +747,7 @@ static void load_program(int prog)
     if (prog < SEB_FACTORY_COUNT)
         seb_factory_load(prog);
     else if (seb_preset_unpack(&bank.slot[prog - SEB_FACTORY_COUNT]) != 0)
-        seb_factory_load(0);                    /* an empty slot plays INIT */
+        seb_factory_load(0);
     ui.edited = 0;
     prog_name(prog, t);
     ui.redraw = 1;
@@ -272,27 +757,59 @@ static void load_program(int prog)
 
 static void settings_defaults(void)
 {
+    int i;
     set.magic = SET_MAGIC;
     set.octave = 0;
     set.ble_off = 0;
-    set.program = 1;                            /* BINAURAL PAD */
+    set.program = 1;
+    set.turbo = 0;
+    for (i = 0; i < G_COUNT; i++)
+        set.g[i] = GDEFS[i].def;
+    for (i = 0; i < NSTEPS; i++)
+        set.steps[i].n = 0;
     set.sound.magic = 0;
 }
 
 static void store_load(void)
 {
-    if (plat_store_load(OBJ_SETTINGS, &set, sizeof set) != (int)sizeof set || set.magic != SET_MAGIC ||
-        set.octave < -2 || set.octave > 2 || set.ble_off > 1u || set.program >= NPROG)
+    int i, n = plat_store_load(OBJ_SETTINGS, &set, sizeof set);
+    if (n == (int)sizeof set && set.magic == SET_MAGIC && set.octave >= -2 && set.octave <= 2 && set.ble_off <= 1u &&
+        set.program < NPROG) {
+        for (i = 0; i < G_COUNT; i++)           /* the app's settings within their ranges, whatever was saved */
+            set.g[i] = seb_def_clamp(&GDEFS[i], set.g[i]);
+        for (i = 0; i < NSTEPS; i++)
+            if (set.steps[i].n > 4u)
+                set.steps[i].n = 0;
+    } else {
+        settings_v1_t v1;
+        int was_v1 = plat_store_load(OBJ_SETTINGS, &v1, sizeof v1) == (int)sizeof v1 && v1.magic == SET_MAGIC_V1;
         settings_defaults();
-    if (plat_store_load(OBJ_USER, &bank, sizeof bank) != (int)sizeof bank) {
-        uint32_t i;
+        if (was_v1) {                           /* 0.1: the octave, Bluetooth, the sound; a user program moves up one
+                                                 * (a factory preset now comes before the user slots) */
+            set.octave = v1.octave >= -2 && v1.octave <= 2 ? v1.octave : 0;
+            set.ble_off = v1.ble_off & 1u;
+            set.program = (uint8_t)(v1.program >= 10 ? v1.program + 1 : v1.program);
+            if (set.program >= NPROG)
+                set.program = 1;
+            set.sound = v1.sound;
+        }
+    }
+    set.g[G_ARP_ON] = 0.0f;                     /* the arpeggiator starts off */
+    if (plat_store_load(OBJ_USER, &bank, sizeof bank) != (int)sizeof bank)
         for (i = 0; i < SEB_USER_COUNT; i++)
             bank.slot[i].magic = 0;
-    }
+}
+
+static void settings_save(void)
+{
+    set.magic = SET_MAGIC;
+    set.turbo = (uint8_t)set.g[G_TURBO];
+    plat_store_save(OBJ_SETTINGS, &set, sizeof set);
 }
 
 static void save_to_slot(int slot)
 {
+    char t[4];
     seb_preset_pack(&bank.slot[slot]);
     if (plat_store_save(OBJ_USER, &bank, sizeof bank) != 0) {
         app_say("SAVE", "FAILED");
@@ -300,47 +817,70 @@ static void save_to_slot(int slot)
     }
     ui.program = SEB_FACTORY_COUNT + slot;
     ui.edited = 0;
-    set.program = (uint8_t)ui.program;          /* and start with it next time */
+    set.program = (uint8_t)ui.program;
     seb_preset_pack(&set.sound);
-    plat_store_save(OBJ_SETTINGS, &set, sizeof set);
-    {
-        char t[4];
-        prog_code(ui.program, t);
-        app_say("SAVED", t);
-    }
+    settings_save();                            /* the sequence, the arpeggiator's and clock's settings too */
+    prog_code(ui.program, t);
+    app_say("SAVED", t);
 }
 
 void app_init(void)
 {
     seb_init();
     store_load();
-    if (set.sound.magic == SEB_PRESET_MAGIC && seb_preset_unpack(&set.sound) == 0) {
+    T = set.g[G_THEME] > 0.5f ? &THEME_LIGHT : &THEME_DARK;
+    if (set.sound.magic == SEB_PRESET_MAGIC && seb_preset_unpack(&set.sound) == 0)
         ui.program = set.program;
-        ui.edited = 0;
-    } else {
+    else
         load_program(set.program);
-    }
+    ui.edited = 0;
     ui.limit = SEB_NUM_VOICES;
     plat_cpu2_set(1);                           /* the second core renders half the voices */
 }
 
 /* ------------------------------------------------------------------------------------------- parameters */
+static void gset(int g, float v)
+{
+    char t[16];
+    v = seb_def_clamp(&GDEFS[g], v);
+    if (v == set.g[g])
+        return;
+    set.g[g] = v;
+    ui.redraw = 1;
+    switch (g) {
+    case G_ARP_ON:
+        ev_push(SEV_ARP, v > 0.5f, 0);
+        break;
+    case G_THEME:
+        T = v > 0.5f ? &THEME_LIGHT : &THEME_DARK;
+        ui.sys_save_at = plat_ms() + 1500u;     /* kept: saved a moment after the last turn */
+        break;
+    case G_TURBO:
+        seb_def_text(&GDEFS[g], v, t);
+        app_say(t, "AT NEXT START");
+        ui.sys_save_at = plat_ms() + 1500u;
+        break;
+    }
+}
+
 static void param_turn(int p, int32_t e)
 {
-    const seb_param_t *d = &SEB_PARAMS[p];
-    float v = seb_get(p), nv;
+    const seb_param_t *d = pdef(p);
+    float v = pget(p), nv;
     int32_t a = e < 0 ? -e : e;
     float accel = a >= 3 ? 4.0f : a == 2 ? 2.0f : 1.0f;
     if (d->type == PT_BOOL)
         nv = e > 0 ? 1.0f : 0.0f;
-    else if (d->type == PT_CHOICE)
+    else if (d->type == PT_CHOICE || d->unit == U_OCT || d->unit == U_ST || d->unit == U_INT)
         nv = v + (float)e;
-    else if (d->unit == U_OCT || d->unit == U_ST)
-        nv = v + (float)e;
-    else if (d->unit == U_CT)
+    else if (d->unit == U_CT || d->unit == U_PCT || d->unit == U_BPM)
         nv = v + (float)e * accel;
     else
-        nv = seb_param_from_norm(p, seb_param_to_norm(p, v) + (float)e * accel * 0.01f);
+        nv = seb_def_from_norm(d, seb_def_to_norm(d, v) + (float)e * accel * 0.01f);
+    if (p >= 64) {
+        gset(p - 64, nv);
+        return;
+    }
     nv = seb_param_clamp(p, nv);
     if (nv != v) {
         seb_set(p, nv);
@@ -356,7 +896,7 @@ static void go_page(int pg)
         app_say("SAVE", "CANCELLED");
     }
     if (ui.page == pg)
-        ui.row[pg] = (ui.row[pg] + 1) % PAGES[pg].nrows;   /* the page's button again: the next row */
+        ui.row[pg] = (ui.row[pg] + 1) % PAGES[pg].nrows;
     ui.page = pg;
     ui.redraw = 1;
 }
@@ -376,10 +916,10 @@ static void input(void)
             uint32_t v = touch_vel(k);
             if (v < 1u)
                 v = 1u;
-            ui.vel[k] = (uint8_t)v;
             ui.key_note[k] = note;
             ev_push(SEV_ON, (uint32_t)note, v);
             plat_midi_send(0x09u | 0x90u << 8 | (uint32_t)note << 16 | v << 24, TO_USB | TO_BLE);
+            ui.touched = 1;
         } else if (!(keys & bit) && (ui.keys & bit)) {
             int32_t note = ui.key_note[k];
             ev_push(SEV_OFF, (uint32_t)note, 0);
@@ -390,16 +930,33 @@ static void input(void)
                 maxp = p;
         }
     }
-    seb_mod_wheel((float)maxp / 127.0f * 0.5f);   /* pressing harder: vibrato (LFO 1) */
+    seb_mod_wheel((float)maxp / 127.0f * 0.5f);
 
     for (k = 0; k < NB; k++) {
         uint32_t bit = 1u << k;
         if (!(btn & bit) || (ui.btn & bit))
             continue;
+        ui.touched = 1;
         for (pg = 0; pg < NPAGES; pg++)
             if (PAGES[pg].button == k)
                 break;
-        if (pg < NPAGES) {
+        if (k == B_ARP) {                       /* the arpeggiator on / off, and its page */
+            gset(G_ARP_ON, set.g[G_ARP_ON] > 0.5f ? 0.0f : 1.0f);
+            ui.saving = 0;
+            ui.page = PG_ARP;
+            ui.row[PG_ARP] = 0;
+            app_say("ARP", set.g[G_ARP_ON] > 0.5f ? "ON" : "OFF");
+        } else if (k == B_SEQ) {                /* the sequencer's page; again there: step recording */
+            if (ui.page == PG_ARP && ui.row[PG_ARP] == ROW_SEQ) {
+                int on = !seq_rec;
+                ev_push(SEV_REC, (uint32_t)on, 0);
+                app_say("STEP REC", on ? "PLAY = REST" : "DONE");
+            }
+            ui.page = PG_ARP;
+            ui.row[PG_ARP] = ROW_SEQ;
+            ui.saving = 0;
+            ui.redraw = 1;
+        } else if (pg < NPAGES) {
             go_page(pg);
         } else if (k == B_OCTDN || k == B_OCTUP) {
             char t[4];
@@ -419,16 +976,28 @@ static void input(void)
                 save_to_slot(ui.save_slot);
             }
         } else if (k == B_PLAY) {
-            hold_on = (uint8_t)!hold_on;
-            ev_push(SEV_HOLD, hold_on, 0);
-            app_say("HOLD", hold_on ? "ON" : "OFF");
+            ui.play_t = plat_ms();              /* on release: play / stop; held a moment: HOLD */
         } else if (k == B_REC && FM1B_BLE) {
             ui.rec_t = plat_ms();
-        } else if (k == B_ARP || k == B_SEQ) {
-            app_say(k == B_ARP ? "ARP" : "SEQ", "NEXT VERSION");
         }
     }
-    if (FM1B_BLE && ui.rec_t) {                 /* REC held a second: Bluetooth MIDI on / off */
+    if (ui.play_t) {
+        if (btn >> B_PLAY & 1u) {
+            if (plat_ms() - ui.play_t >= 800u) {
+                ui.play_t = 0;
+                ev_push(SEV_HOLD, !hold_on, 0);
+                app_say("HOLD", !hold_on ? "ON" : "OFF");
+            }
+        } else {
+            ui.play_t = 0;
+            if (!seq_rec && !seq_playing && !seq_has_notes())
+                app_say("NO SEQUENCE", "SEQ x2: REC");
+            else
+                ev_push(SEV_PLAY, 0, 0);
+            ui.redraw = 1;
+        }
+    }
+    if (FM1B_BLE && ui.rec_t) {
         if (btn >> B_REC & 1u) {
             if (plat_ms() - ui.rec_t >= 1000u) {
                 ui.rec_t = 0;
@@ -444,44 +1013,60 @@ static void input(void)
     for (k = EN_K1; k <= EN_K4; k++)
         if ((e = plat_enc((int)k)) != 0) {
             int p = PAGES[ui.page].rows[ui.row[ui.page]].p[k - EN_K1];
+            ui.touched = 1;
             if (p >= 0)
                 param_turn(p, e);
         }
     if ((e = plat_enc(EN_SELECT)) != 0) {
         int n = PAGES[ui.page].nrows;
         ui.row[ui.page] = ((ui.row[ui.page] + (int)e) % n + n) % n;
-        ui.redraw = 1;
+        ui.redraw = ui.touched = 1;
     }
     if ((e = plat_enc(EN_ALGO)) != 0) {
         char t[12];
         param_turn(P_DDS1_WAVE, e > 0 ? 1 : -1);
         seb_param_text(P_DDS1_WAVE, seb_get(P_DDS1_WAVE), t);
         app_say("WAVE", t);
+        ui.touched = 1;
     }
     if ((e = plat_enc(EN_PRESET)) != 0) {
+        ui.touched = 1;
         if (ui.saving) {
             ui.save_slot = ((ui.save_slot + (int)e) % SEB_USER_COUNT + SEB_USER_COUNT) % SEB_USER_COUNT;
             ui.redraw = 1;
         } else {
-            ev_push(SEV_ALL_OFF, 0, 0);          /* release what plays: the new sound starts clean */
+            if (!seq_playing && !(arp_on && hold_on))
+                ev_push(SEV_ALL_OFF, 0, 0);     /* the new sound starts clean (a playing sequence goes on) */
             load_program(ui.program + (int)e);
         }
     }
-    if (keys != ui.keys || btn != ui.btn)
-        ui.redraw |= (btn != ui.btn);
+    if (btn != ui.btn)
+        ui.redraw = 1;
     ui.keys = keys;
     ui.btn = btn;
-    plat_glow(1);
-    plat_leds((1u << PAGES[ui.page].button) | (ui.saving || ui.edited ? 1u << B_SAVE : 0u) |
-                  (hold_on ? 1u << B_PLAY : 0u),
-              keys);
+    {
+        static const uint8_t WK[16] = PLAT_WHITE_KEYS;
+        uint32_t lit_keys = keys, b = 1u << PAGES[ui.page].button;
+        int st = seq_rec ? rec_pos : seq_playing ? seq_pos_shown : -1;
+        if (st >= 0 && st < 16)                 /* the step on the white keys, as on a step sequencer */
+            lit_keys |= 1u << WK[st];
+        if (ui.saving || ui.edited)
+            b |= 1u << B_SAVE;
+        if (arp_on)
+            b |= 1u << B_ARP;
+        if (seq_rec)
+            b |= 1u << B_SEQ;
+        if (seq_playing || seq_rec || hold_on)
+            b |= 1u << B_PLAY;
+        plat_play_red(seq_rec);
+        plat_glow(1);
+        plat_leds(b, lit_keys);
+    }
 }
 
 void app_input_only(void) { input(); }
 
 /* --------------------------------------------------------------------------------------------- drawing */
-static int32_t band_y0;                         /* the band being drawn: screen rows band_y0 .. +80 */
-
 static void fill_circle(int32_t cx, int32_t cy, int32_t r, uint16_t c)
 {
     int32_t dy;
@@ -509,41 +1094,41 @@ static void thick_line(float x0, float y0, float x1, float y1, uint16_t c)
     cv_line((int32_t)x0, (int32_t)(y0 + 1), (int32_t)x1, (int32_t)(y1 + 1), c);
 }
 
-#define KNOB_A0 (-2.356194f)                    /* -135 degrees, from the top */
+#define KNOB_A0 (-2.356194f)
 #define KNOB_A1 (2.356194f)
 
-/* the plugin's knob: a hairline track, the value's arc in charcoal, a light disc, a dark index and a red dot */
+/* the knob: a hairline track, the value's arc, a disc, an index and the accent's dot */
 static void knob(int32_t cx, int32_t cy, int p)
 {
-    const seb_param_t *d = &SEB_PARAMS[p];
-    float n = seb_param_to_norm(p, seb_get(p)), ang = KNOB_A0 + n * (KNOB_A1 - KNOB_A0);
-    float zero = d->min < 0.0f && d->max > 0.0f ? KNOB_A0 + seb_param_to_norm(p, 0.0f) * (KNOB_A1 - KNOB_A0) : KNOB_A0;
+    const seb_param_t *d = pdef(p);
+    float n = seb_def_to_norm(d, pget(p)), ang = KNOB_A0 + n * (KNOB_A1 - KNOB_A0);
+    float zero = d->min < 0.0f && d->max > 0.0f ? KNOB_A0 + seb_def_to_norm(d, 0.0f) * (KNOB_A1 - KNOB_A0) : KNOB_A0;
     float s = fm_sinf(ang), c = fm_cosf(ang);
-    arc(cx, cy, 24.0f, KNOB_A0, KNOB_A1, K_TRACK, 1);
+    arc(cx, cy, 24.0f, KNOB_A0, KNOB_A1, T->track, 1);
     if (ang > zero)
-        arc(cx, cy, 24.0f, zero, ang, K_TEXT, 2);
+        arc(cx, cy, 24.0f, zero, ang, T->arc, 2);
     else if (ang < zero)
-        arc(cx, cy, 24.0f, ang, zero, K_TEXT, 2);
-    fill_circle(cx, cy, 17, K_HAIR);
-    fill_circle(cx, cy, 16, K_FACE);
-    thick_line((float)cx + s * 3.0f, (float)cy - c * 3.0f, (float)cx + s * 14.0f, (float)cy - c * 14.0f, K_DARK);
-    fill_circle(cx + (int32_t)(s * 20.5f), cy - (int32_t)(c * 20.5f), 2, K_RED);
+        arc(cx, cy, 24.0f, ang, zero, T->arc, 2);
+    fill_circle(cx, cy, 17, T->face_edge);
+    fill_circle(cx, cy, 16, T->face);
+    thick_line((float)cx + s * 3.0f, (float)cy - c * 3.0f, (float)cx + s * 14.0f, (float)cy - c * 14.0f, T->index);
+    fill_circle(cx + (int32_t)(s * 20.5f), cy - (int32_t)(c * 20.5f), 2, T->accent);
 }
 
-/* a switch drawn as the plugin's: a LED over a charcoal key */
-static void toggle(int32_t cx, int32_t cy, int on, int red)
+static void toggle(int32_t cx, int32_t cy, int on, int hot)
 {
-    fill_circle(cx, cy - 14, 3, on ? K_RED : RGB(110, 40, 36));
-    cv_rect(cx - 16, cy - 4 + 2, 32, 20, red ? RGB(141, 28, 23) : RGB(27, 28, 30));
-    cv_rect(cx - 16, cy - 4, 32, 20, red ? K_RED : RGB(52, 54, 58));
+    fill_circle(cx, cy - 14, 3, on ? T->led_on : T->led_off);
+    cv_rect(cx - 16, cy - 4 + 2, 32, 20, T->cap_edge);
+    cv_rect(cx - 16, cy - 4, 32, 20, T->cap_edge);
+    cv_rect(cx - 15, cy - 3, 30, 18, hot ? T->cap_hot : T->cap);
 }
 
 static void choice_box(int32_t cx, int32_t cy, const char *t)
 {
     int32_t w = 54;
-    cv_rect(cx - w / 2, cy - 11, w, 22, K_HAIR);
-    cv_rect(cx - w / 2 + 1, cy - 10, w - 2, 20, K_FACE);
-    cv_text(cx - text_w(&FONT_XS, t) / 2, cy - 7, &FONT_XS, t, K_TEXT);
+    cv_rect(cx - w / 2, cy - 11, w, 22, T->face_edge);
+    cv_rect(cx - w / 2 + 1, cy - 10, w - 2, 20, T->face);
+    cv_text(cx - text_w(&FONT_XS, t) / 2, cy - 7, &FONT_XS, t, T->strong);
 }
 
 static void text_c(int32_t cx, int32_t y, const felucca_font_t *f, const char *s, uint16_t c)
@@ -554,16 +1139,40 @@ static void text_c(int32_t cx, int32_t y, const felucca_font_t *f, const char *s
 static void logo(int32_t x, int32_t y, const uint8_t *bits, int32_t w, int32_t h, uint16_t fg, uint16_t bg)
 {
     int32_t i, j, bpr = (w + 1) / 2;
-    uint32_t fr = fg >> 11, fgg = (fg >> 5) & 63u, fb = fg & 31u, br = bg >> 11, bgg = (bg >> 5) & 63u, bb = bg & 31u;
     for (j = 0; j < h; j++)
         for (i = 0; i < w; i++) {
             uint32_t a = bits[j * bpr + i / 2];
             a = (i & 1) ? (a & 15u) : (a >> 4);
             if (a)
-                cv_pset(x + i, y + j,
-                        (uint16_t)(((fr * a + br * (15u - a)) / 15u) << 11 | ((fgg * a + bgg * (15u - a)) / 15u) << 5 |
-                                   ((fb * a + bb * (15u - a)) / 15u)));
+                cv_pset(x + i, y + j, mix565(bg, fg, (float)a / 15.0f));
         }
+}
+
+static void steps_strip(void)                   /* the sequence: 16 steps in two rows of 8 */
+{
+    int i, len = (int)set.g[G_SEQ_LEN], cur = seq_rec ? rec_pos : seq_playing ? seq_pos_shown : -1;
+    for (i = 0; i < NSTEPS; i++) {
+        int32_t x = 8 + (i % 8) * 28, y = 168 + (i / 8) * 24;
+        const seq_step_t *s = &set.steps[i];
+        char t[8];
+        int in = seq_rec ? i < rec_pos : i < len, now = i == cur;
+        uint16_t fg = in ? T->strong : T->dim;
+        if (now && !seq_rec) {
+            cv_rect(x, y, 26, 20, T->accent);
+            fg = T->bg;
+        } else {
+            cv_rect(x, y, 26, 20, now ? T->accent : T->hair);
+            cv_rect(x + 1, y + 1, 24, 18, T->bg);
+        }
+        t[0] = 0;
+        if (in && s->n)
+            note_name(s->note[0] + (seq_playing ? seq_transpose : 0), t);
+        else if (in)
+            text_cat(t, "-");
+        text_c(x + 13, y + 4, &FONT_T, t, fg);
+        if (in && s->n > 1)
+            cv_rect(x + 21, y + 3, 3, 3, now && !seq_rec ? T->bg : T->accent);   /* a chord */
+    }
 }
 
 static void draw_screen(void)
@@ -573,52 +1182,61 @@ static void draw_screen(void)
     char t[32], code[4];
     uint32_t now = plat_ms();
 
-    /* the header: a VFD, as on the plugin: program and name, or a message */
-    cv_rect(0, 0, 240, 36, K_VFD_BG);
+    /* the header */
+    cv_rect(0, 0, 240, 36, T->hdr_bg);
+    cv_rect(0, 35, 240, 1, T->hdr_line);
     if (ui.saving) {
-        int slot = SEB_FACTORY_COUNT + ui.save_slot;
-        prog_code(slot, code);
+        prog_code(SEB_FACTORY_COUNT + ui.save_slot, code);
         t[0] = 0;
         text_cat(t, "SAVE TO ");
         text_cat(t, code);
         text_cat(t, "?");
-        cv_text(8, 3, &FONT_B, t, K_VFD);
-        cv_text(8, 21, &FONT_XS, user_valid(ui.save_slot) ? "REPLACES A SOUND - SAVE: YES" : "EMPTY SLOT - SAVE: YES",
-                K_VFD_DIM);
-    } else if (now < ui.msg_until) {
-        int32_t x = cv_text(8, 3, &FONT_B, ui.msg[0], K_VFD_DIM);
-        cv_text(x + 8, 3, &FONT_B, ui.msg[1], K_VFD);
-        logo(131, 24, LOGO_SMALL, LOGO_SMALL_W, LOGO_SMALL_H, K_VFD_DIM, K_VFD_BG);
+        cv_text(8, 3, &FONT_B, t, T->hdr_name);
+        cv_text(8, 20, &FONT_XS, user_valid(ui.save_slot) ? "REPLACES A SOUND - SAVE: YES" : "EMPTY SLOT - SAVE: YES",
+                T->hdr_dim);
     } else {
-        int32_t x;
-        prog_code(ui.program, code);
-        x = cv_text(8, 3, &FONT_B, code, K_VFD_DIM);
-        prog_name(ui.program, t);
-        if (ui.edited)
-            text_cat(t, "*");
-        cv_text(x + 8, 3, &FONT_B, t, K_VFD);
-        logo(131, 24, LOGO_SMALL, LOGO_SMALL_W, LOGO_SMALL_H, K_VFD_DIM, K_VFD_BG);
-    }
-    {
-        int32_t v = voices_now;
+        if (now < ui.msg_until) {
+            int32_t x = cv_text(8, 3, &FONT_B, ui.msg[0], T->hdr_code);
+            cv_text(x + 8, 3, &FONT_B, ui.msg[1], T->hdr_name);
+        } else {
+            int32_t x;
+            prog_code(ui.program, code);
+            x = cv_text(8, 3, &FONT_B, code, T->hdr_code);
+            prog_name(ui.program, t);
+            if (ui.edited)
+                text_cat(t, "*");
+            cv_text(x + 8, 3, &FONT_B, t, T->hdr_name);
+        }
         t[0] = 0;
-        int_text(v, t);
-        text_cat(t, v == 1 ? " VOICE" : " VOICES");
-        cv_text(8, 21, &FONT_XS, ui.saving ? "" : t, K_VFD_DIM);
+        int_text(voices_now, t);
+        text_cat(t, voices_now == 1 ? " VOICE" : " VOICES");
+        if (arp_on || seq_playing || seq_rec) {
+            char b[8];
+            text_cat(t, "  ");
+            if (use_ext()) {
+                text_cat(t, "MIDI CLK");
+            } else {
+                int_text((int32_t)set.g[G_TEMPO], b);
+                text_cat(t, b);
+                text_cat(t, " BPM");
+            }
+        }
+        cv_text(8, 20, &FONT_XS, t, T->hdr_dim);
+        logo(131, 24, LOGO_SMALL, LOGO_SMALL_W, LOGO_SMALL_H, T->hdr_dim, T->hdr_bg);
     }
 
     /* the tabs */
     for (i = 0; i < NPAGES; i++) {
-        int32_t cx = 17 + i * 34;
+        int32_t cx = 15 + i * 30;
         int on = i == ui.page;
-        text_c(cx, 40, &FONT_XS, PAGES[i].tab, on ? K_DARK : K_DIM);
+        text_c(cx, 40, &FONT_XS, PAGES[i].tab, on ? T->strong : T->dim);
         if (on)
-            cv_rect(cx - 14, 55, 28, 2, K_RED);
+            cv_rect(cx - 12, 55, 24, 2, T->accent);
     }
-    cv_rect(0, 58, 240, 1, K_HAIR);
+    cv_rect(0, 58, 240, 1, T->hair);
 
     /* the row: its title, then four controls */
-    cv_text(8, 62, &FONT_XS, pg->rows[r].title, K_DARK);
+    cv_text(8, 62, &FONT_XS, pg->rows[r].title, T->strong);
     {
         char nn[12], q[6];
         nn[0] = 0;
@@ -626,71 +1244,91 @@ static void draw_screen(void)
         text_cat(nn, "/");
         int_text(pg->nrows, q);
         text_cat(nn, q);
-        cv_text(232 - text_w(&FONT_XS, nn), 62, &FONT_XS, nn, K_DIM);
+        cv_text(232 - text_w(&FONT_XS, nn), 62, &FONT_XS, nn, T->dim);
     }
     for (i = 0; i < 4; i++) {
         int p = pg->rows[r].p[i];
         int32_t cx = 30 + i * 60;
+        const seb_param_t *d;
         if (p < 0) {
-            cv_rect(cx - 12, 112, 24, 1, K_HAIR);
+            cv_rect(cx - 12, 112, 24, 1, T->hair);
             continue;
         }
-        text_c(cx, 78, &FONT_XS, SEB_PARAMS[p].label, K_TEXT);
-        if (SEB_PARAMS[p].type == PT_FLOAT)
+        d = pdef(p);
+        text_c(cx, 78, &FONT_XS, d->label, T->text);
+        if (d->type == PT_FLOAT)
             knob(cx, 116, p);
-        else if (SEB_PARAMS[p].type == PT_BOOL)
-            toggle(cx, 118, seb_get(p) > 0.5f, p == P_BIN);
+        else if (d->type == PT_BOOL)
+            toggle(cx, 118, pget(p) > 0.5f, p == P_BIN);
         else {
-            seb_param_text(p, seb_get(p), t);
+            seb_def_text(d, pget(p), t);
             choice_box(cx, 116, t);
         }
-        seb_param_text(p, seb_get(p), t);
-        text_c(cx, 144, &FONT_S, t, K_DARK);
+        seb_def_text(d, pget(p), t);
+        text_c(cx, 144, &FONT_S, t, T->strong);
     }
-    cv_rect(0, 163, 240, 1, K_HAIR);
+    cv_rect(0, 163, 240, 1, T->hair);
 
-    /* the page's other rows, small */
-    line = 0;
-    for (i = 0; i < pg->nrows && line < 4; i++) {
-        int j;
-        int32_t y = 168 + line * 12;
-        if (i == r)
-            continue;
-        cv_text(8, y, &FONT_T, pg->rows[i].title, K_DIM);
-        for (j = 0; j < 4; j++) {
-            int p = pg->rows[i].p[j];
-            if (p < 0)
+    /* below: the sequence on its row, else the page's other rows */
+    if (ui.page == PG_ARP && r == ROW_SEQ) {
+        steps_strip();
+    } else {
+        line = 0;
+        for (i = 0; i < pg->nrows && line < 4; i++) {
+            int j;
+            int32_t y = 168 + line * 12;
+            if (i == r)
                 continue;
-            seb_param_text(p, seb_get(p), t);
-            cv_text(232 - (3 - j) * 34 - text_w(&FONT_T, t), y, &FONT_T, t, K_TEXT);
+            cv_text(8, y, &FONT_T, pg->rows[i].title, T->dim);
+            for (j = 0; j < 4; j++) {
+                int p = pg->rows[i].p[j];
+                if (p < 0)
+                    continue;
+                seb_def_text(pdef(p), pget(p), t);
+                cv_text(232 - (3 - j) * 34 - text_w(&FONT_T, t), y, &FONT_T, t, T->text);
+            }
+            line++;
         }
-        line++;
     }
 
     /* the footer */
-    cv_rect(0, 220, 240, 1, K_HAIR);
+    cv_rect(0, 220, 240, 1, T->hair);
     t[0] = 0;
     text_cat(t, "OCT ");
     text_cat(t, set.octave < 0 ? "-" : "+");
     int_text(set.octave < 0 ? -set.octave : set.octave, t + 5);
-    cv_text(8, 225, &FONT_XS, t, K_DIM);
-    seb_param_text(P_MODE, seb_get(P_MODE), t);
-    text_cat(t, seb_get(P_BIN) > 0.5f ? " BIN" : "");
-    text_c(120, 225, &FONT_XS, t, hold_on ? K_RED : K_DIM);
+    cv_text(8, 225, &FONT_XS, t, T->dim);
+    t[0] = 0;
+    if (seq_rec) {
+        char b[6];
+        text_cat(t, "REC STEP ");
+        int_text(rec_pos + 1, b);
+        text_cat(t, b);
+    } else if (seq_playing) {
+        text_cat(t, "SEQ PLAY");
+    } else if (arp_on) {
+        text_cat(t, "ARP ");
+        text_cat(t, ARP_MODES[(int)set.g[G_ARP_MODE]]);
+    } else {
+        seb_param_text(P_MODE, seb_get(P_MODE), t);
+        text_cat(t, seb_get(P_BIN) > 0.5f ? " BIN" : "");
+    }
+    if (hold_on)
+        text_cat(t, " HOLD");
+    text_c(120, 225, &FONT_XS, t, seq_rec || seq_playing || arp_on || hold_on ? T->accent : T->dim);
     t[0] = 0;
     text_cat(t, "CPU ");
     int_text((int32_t)plat_cpu_pct(), t + 4);
     text_cat(t, "%");
-    cv_text(232 - text_w(&FONT_XS, t), 225, &FONT_XS, t, plat_cpu_pct() > 85u ? K_RED : K_DIM);
+    cv_text(232 - text_w(&FONT_XS, t), 225, &FONT_XS, t, plat_cpu_pct() > 85u ? T->accent : T->dim);
 }
 
 static void draw(void)
 {
     uint32_t b;
     for (b = 0; b < 3u; b++) {                  /* three bands of 80 rows: the pool keeps its room for the sound */
-        band_y0 = (int32_t)(b * 80u);
-        cv_begin(240, 80, K_PANEL);
-        cv_oy = -band_y0;
+        cv_begin(240, 80, T->bg);
+        cv_oy = -(int32_t)(b * 80u);
         cv_y0 = 0;
         cv_y1 = 80;
         draw_screen();
@@ -700,19 +1338,62 @@ static void draw(void)
     ui.last_draw = plat_ms();
 }
 
-void app_splash(void)
+/* ---------------------------------------------------------------------------------------- the intro */
+/* black; an amber line opens; the wordmark comes up; the maker types in; the unit's name; then the panel */
+#define INTRO_MS 2700u
+#define I_BG RGB(0, 0, 0)
+#define I_WHITE RGB(242, 240, 234)
+#define I_AMBER RGB(255, 150, 54)
+#define I_DIM RGB(120, 116, 110)
+
+static void intro_frame(uint32_t t)
+{
+    float out = t > 2350u ? (float)(t - 2350u) / 350.0f : 0.0f;   /* the fade out at the end */
+    float a;
+    char s[40];
+    int32_t w;
+    cv_begin(240, 80, I_BG);
+    cv_oy = -80;
+    cv_y0 = 0;
+    cv_y1 = 80;
+    /* the line */
+    w = t < 350u ? (int32_t)(200u * t / 350u) : 200;
+    cv_rect(120 - w / 2, 123, w, 1, mix565(t < 900u ? I_AMBER : mix565(I_AMBER, I_DIM, 0.6f), I_BG, out));
+    /* the wordmark */
+    if (t > 350u) {
+        a = fm_minf(1.0f, (float)(t - 350u) / 700.0f);
+        logo((240 - LOGO_BIG_W) / 2, 98, LOGO_BIG, LOGO_BIG_W, LOGO_BIG_H,
+             mix565(I_BG, mix565(I_WHITE, I_BG, out), a * a), I_BG);
+    }
+    /* the maker, typed */
+    if (t > 1050u) {
+        static const char M[] = "BRADBURY APARTMENTS INSTRUMENTS";
+        uint32_t n = (t - 1050u) / 18u, i;
+        for (i = 0; i < n && M[i] && i < sizeof s - 1; i++)
+            s[i] = M[i];
+        s[i] = 0;
+        cv_text((240 - text_w(&FONT_XS, M)) / 2, 129, &FONT_XS, s, mix565(I_DIM, I_BG, out));
+    }
+    /* the unit */
+    if (t > 1700u) {
+        char id[9];
+        a = fm_minf(1.0f, (float)(t - 1700u) / 400.0f);
+        plat_dev_name(id, plat_dev_id());
+        s[0] = 0;
+        text_cat(s, "UNIT ");
+        text_cat(s, id);
+        text_cat(s, "  -  12 ENGINES");
+        text_c(120, 145, &FONT_T, s, mix565(I_BG, mix565(I_AMBER, I_BG, out), a));
+    }
+    cv_oy = 0;
+    cv_blit(0, 80);
+}
+
+void app_splash(void)                           /* the first frame of the intro: black */
 {
     uint32_t b;
     for (b = 0; b < 3u; b++) {
-        cv_begin(240, 80, K_PANEL);
-        cv_oy = -(int32_t)(b * 80u);
-        cv_y0 = 0;
-        cv_y1 = 80;
-        logo((240 - LOGO_BIG_W) / 2, 98, LOGO_BIG, LOGO_BIG_W, LOGO_BIG_H, K_DARK, K_PANEL);
-        text_c(120, 126, &FONT_XS, "BRADBURY APARTMENTS INSTRUMENTS", K_TEXT);
-        text_c(120, 142, &FONT_T, "BINAURAL HYBRID SYNTHESIZER", K_DIM);
-        cv_rect(104, 160, 32, 2, K_RED);
-        cv_oy = 0;
+        cv_begin(240, 80, I_BG);
         cv_blit(0, b * 80u);
     }
     lcd_sync();
@@ -721,7 +1402,9 @@ void app_splash(void)
 void app_ui_init(void)
 {
     touch_on(1);
-    ui.redraw = 1;
+    ui.intro = 1;
+    ui.intro_t0 = plat_ms();
+    ui.touched = 0;
 }
 
 /* the voices follow the CPU: past 90 % of the render's budget a voice less, under 60 % for 3 s one more */
@@ -751,24 +1434,45 @@ void app_frame(void)
 {
     static int32_t last_voices = -1;
     static uint32_t last_cpu_draw, msg_shown;
+    static int8_t last_step = -2, last_rec = -2;
     uint32_t now = plat_ms();
     input();
     cpu_guard();
     if (ann_on())
         ann_tick(now);
+    if (ui.intro) {                             /* any key, button or knob: straight to the panel */
+        uint32_t t = now - ui.intro_t0;
+        if (ui.touched || t >= INTRO_MS) {
+            ui.intro = 0;
+            ui.redraw = 1;
+            ui.last_draw = 0;
+        } else {
+            intro_frame(t);
+            return;
+        }
+    }
+    if (ui.sys_save_at && (int32_t)(now - ui.sys_save_at) >= 0) {   /* the theme or the clock speed: kept */
+        ui.sys_save_at = 0;
+        settings_save();
+    }
     if (voices_now != last_voices) {
         last_voices = voices_now;
+        ui.redraw = 1;
+    }
+    if (seq_pos_shown != last_step || rec_pos != last_rec) {
+        last_step = seq_pos_shown;
+        last_rec = rec_pos;
         ui.redraw = 1;
     }
     if (ui.msg_until && now >= ui.msg_until && msg_shown != ui.msg_until) {
         msg_shown = ui.msg_until;
         ui.redraw = 1;
     }
-    if (now - last_cpu_draw > 1000u) {          /* the CPU figure, once a second */
+    if (now - last_cpu_draw > 1000u) {
         last_cpu_draw = now;
         ui.redraw = 1;
     }
-    if (ui.redraw && now - ui.last_draw >= 33u) {   /* at most 30 frames a second: the main loop stays free */
+    if (ui.redraw && now - ui.last_draw >= 33u) {
         ui.redraw = 0;
         draw();
     }
@@ -793,10 +1497,22 @@ int app_expect(const char *what, int *got)
         *got = hold_on;
     else if (!strcmp(what, "wave"))
         *got = (int)seb_get(P_DDS1_WAVE);
-    else if (!strcmp(what, "cutoff"))
-        *got = (int)seb_get(P_CUTOFF);
     else if (!strcmp(what, "user0"))
         *got = user_valid(0);
+    else if (!strcmp(what, "arp"))
+        *got = arp_on;
+    else if (!strcmp(what, "seq_playing"))
+        *got = seq_playing;
+    else if (!strcmp(what, "seq_rec"))
+        *got = seq_rec;
+    else if (!strcmp(what, "rec_pos"))
+        *got = rec_pos;
+    else if (!strcmp(what, "seq_len"))
+        *got = (int)set.g[G_SEQ_LEN];
+    else if (!strcmp(what, "theme"))
+        *got = (int)set.g[G_THEME];
+    else if (!strcmp(what, "intro"))
+        *got = ui.intro;
     else
         return 0;
     return 1;

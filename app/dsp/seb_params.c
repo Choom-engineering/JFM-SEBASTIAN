@@ -108,37 +108,38 @@ int seb_param_index(const char *id)
 
 int seb_param_count_choices(int p) { return (int)SEB_PARAMS[p].max + 1; }
 
-static int is_integer(int p)
+static int is_integer(const seb_param_t *d)
 {
-    const seb_param_t *d = &SEB_PARAMS[p];
-    return d->type != PT_FLOAT || d->unit == U_OCT || d->unit == U_ST;
+    return d->type != PT_FLOAT || d->unit == U_OCT || d->unit == U_ST || d->unit == U_INT || d->unit == U_BPM;
 }
 
-float seb_param_clamp(int p, float v)
+float seb_def_clamp(const seb_param_t *d, float v)
 {
-    const seb_param_t *d = &SEB_PARAMS[p];
     v = fm_clampf(v, d->min, d->max);
-    if (is_integer(p))
+    if (is_integer(d))
         v = fm_floorf(v + 0.5f);
     return v;
 }
+float seb_param_clamp(int p, float v) { return seb_def_clamp(&SEB_PARAMS[p], v); }
 
-float seb_param_to_norm(int p, float v)
+float seb_param_to_norm(int p, float v) { return seb_def_to_norm(&SEB_PARAMS[p], v); }
+float seb_param_from_norm(int p, float n) { return seb_def_from_norm(&SEB_PARAMS[p], n); }
+void seb_param_text(int p, float v, char *b) { seb_def_text(&SEB_PARAMS[p], v, b); }
+
+float seb_def_to_norm(const seb_param_t *d, float v)
 {
-    const seb_param_t *d = &SEB_PARAMS[p];
     float n = (fm_clampf(v, d->min, d->max) - d->min) / (d->max - d->min);
     if (d->skew != 1.0f && n > 0.0f)
         n = fm_powf(n, d->skew);
     return n;
 }
 
-float seb_param_from_norm(int p, float n)
+float seb_def_from_norm(const seb_param_t *d, float n)
 {
-    const seb_param_t *d = &SEB_PARAMS[p];
     n = fm_clampf(n, 0.0f, 1.0f);
     if (d->skew != 1.0f && n > 0.0f)
         n = fm_powf(n, 1.0f / d->skew);
-    return seb_param_clamp(p, d->min + (d->max - d->min) * n);
+    return seb_def_clamp(d, d->min + (d->max - d->min) * n);
 }
 
 /* --------------------------------------------------------------------------- text, without printf */
@@ -184,9 +185,8 @@ static char *put_fixed(char *b, float v, int dec)
     return b;
 }
 
-void seb_param_text(int p, float v, char *b)
+void seb_def_text(const seb_param_t *d, float v, char *b)
 {
-    const seb_param_t *d = &SEB_PARAMS[p];
     if (d->type != PT_FLOAT) {
         int i = (int)(v + 0.5f);
         if (i < 0)
@@ -225,6 +225,13 @@ void seb_param_text(int p, float v, char *b)
         if (v > 0.0f)
             *b++ = '+';
         put_str(put_int(b, (int32_t)(v < 0.0f ? v - 0.5f : v + 0.5f)), "ct");
+        break;
+    case U_PCT:
+        put_str(put_int(b, (int32_t)(v + 0.5f)), "%");
+        break;
+    case U_BPM:
+    case U_INT:
+        put_int(b, (int32_t)(v + 0.5f));
         break;
     default:
         if (d->min < 0.0f && v > 0.004f)

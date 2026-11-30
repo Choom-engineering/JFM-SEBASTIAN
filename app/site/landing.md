@@ -5,7 +5,8 @@
 Six voix stéréo (douze moteurs), chacune jouée par deux moteurs légèrement différents à gauche et à droite.
 DDS 1 à tables d'onde sans repliement, avec une pile Super de sept oscillateurs ; DDS 2 PolyBLEP avec sync,
 modulation croisée et en anneau ; filtre passe-haut et ladder 24 dB saturé ; deux enveloppes, deux LFO, dérive
-analogique, Poly / Mono / Unisson ; drive, chorus I / II et délai stéréo. Le même moteur que le plugin Sebastian.
+analogique, Poly / Mono / Unisson ; drive, chorus I / II et délai stéréo ; arpégiateur, séquenceur 16 pas et horloge MIDI.
+Le même moteur que le plugin Sebastian.
 
 ![Sebastian sur l'écran du FM-1 : la page PERFORM, CUTOFF, RESO, ENV AMT et S.DETUNE](manual/img/screen.png "Sebastian sur le FM-1")
 

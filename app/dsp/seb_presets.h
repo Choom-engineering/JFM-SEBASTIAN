@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include "seb_params.h"
 
-#define SEB_FACTORY_COUNT 10
+#define SEB_FACTORY_COUNT 11
 #define SEB_USER_COUNT 16
 #define SEB_PRESET_SLOTS 64                     /* room for parameters added later */
 #define SEB_PRESET_MAGIC 0x5345u                /* "SE" */

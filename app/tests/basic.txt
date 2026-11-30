@@ -1,8 +1,16 @@
 # Sebastian in fm1-base's host simulator:
 #   python3 base/tools/build.py app --host && app/build/host/sebastian_host app/tests/basic.txt app/build/host
+# the intro, frame by frame
+wait 450
+shot intro_1.png
 wait 600
-shot boot.png
+shot intro_2.png
+wait 900
+shot intro_3.png
+wait 1200
+expect intro 0
 expect program 1
+shot boot.png
 wav pad.wav
 key 7 down 100
 key 11 down 100
@@ -30,7 +38,6 @@ expect row 1
 tap SEL
 wait 40
 expect page 1
-shot osc.png
 turn SELECT 1
 wait 40
 shot osc_super.png
@@ -40,46 +47,118 @@ shot voice.png
 tap FX
 wait 40
 shot fx.png
-# the wave from ALGORITHM, anywhere
 tap HOME
 turn ALGO 3
 wait 40
 expect wave 5
 shot perform.png
-# presets: next, next, then save into U01 and start again with it
-turn PRESET 1
+# presets: Bradbury, the user's, is F11; save it into U01 and start again with it
+turn PRESET 9
 wait 40
-expect program 2
+expect program 10
+shot bradbury.png
 tap SAVE
 wait 40
 shot saving.png
 tap SAVE
 wait 60
 expect user0 1
-expect program 10
+expect program 11
 reboot
-wait 600
-expect program 10
-shot rebooted.png
-# hold, then a bass line in mono
-tap PLAY
-wait 30
-expect hold 1
-tap PLAY
-turn PRESET -7
+wait 3200
+expect program 11
+# the arpeggiator: ARP, a chord, its notes one by one at 120 BPM
+turn PRESET -9
 wait 40
-expect program 3
-wav bass.wav
-key 0 down 120
-wait 300
+expect program 2
+tap ARP
+wait 40
+expect arp 1
+expect page 7
+wav arp.wav
+key 0 down 100
+key 4 down 100
+key 7 down 100
+wait 60
+shot arp.png
+wait 1400
 key 0 up
-key 2 down 120
-wait 300
-key 2 up
+key 4 up
+key 7 up
 wait 600
 wavstop
+tap ARP
+wait 40
+expect arp 0
+# the sequencer: SEQ twice is step recording; two steps, a rest, a chord
+tap SEQ
+wait 40
+expect row 2
+tap SEQ
+wait 40
+expect seq_rec 1
+tapkey 0
+wait 40
+tapkey 2
+wait 40
+tap PLAY
+wait 40
+key 4 down 100
+key 7 down 100
+wait 40
+key 4 up
+key 7 up
+wait 40
+expect rec_pos 4
+expect seq_len 4
+shot seq_rec.png
+tap SEQ
+wait 40
+expect seq_rec 0
+wav seq.wav
+tap PLAY
+wait 60
+expect seq_playing 1
+wait 700
+shot seq_play.png
+tapkey 5
+wait 900
+tap PLAY
+wait 60
+expect seq_playing 0
+wait 500
+wavstop
+# HOLD: PLAY held
+press PLAY
+wait 900
+release PLAY
+wait 40
+expect hold 1
+press PLAY
+wait 900
+release PLAY
+wait 40
+expect hold 0
+# the light theme (VOICE, SYSTEM row)
+tap GLO
+tap GLO
+tap GLO
+wait 40
+expect row 2
+turn K2 1
+wait 40
+expect theme 1
+shot light_system.png
+tap HOME
+wait 40
+shot light_perform.png
+tap GLO
+wait 40
+turn K2 -1
+wait 40
+expect theme 0
 # MIDI in: a chord over USB, on the pad
-turn PRESET -2
+turn PRESET -1
 wait 3500
 midi 90 3C 64
 midi 90 40 64

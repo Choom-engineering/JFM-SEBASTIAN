@@ -26,7 +26,8 @@
 static int16_t wt[NWAVES][NMIPS][WT_SIZE + 1] PLAT_POOL;   /* +1: the guard point for the interpolation */
 
 /* ------------------------------------------------------------------------------------------------ helpers */
-static inline float sat(float x)                /* tanh, Pade 3/2, bounded at +-1 */
+#define AI static inline __attribute__((always_inline))   /* RAM code may call only RAM code: helpers inlined, always */
+AI float sat(float x)                           /* tanh, Pade 3/2, bounded at +-1 */
 {
     float x2;
     if (x < -3.0f)
@@ -36,16 +37,17 @@ static inline float sat(float x)                /* tanh, Pade 3/2, bounded at +-
     x2 = x * x;
     return x * (27.0f + x2) / (27.0f + 9.0f * x2);
 }
-static inline float lerpf(float a, float b, float t) { return a + (b - a) * t; }
+AI float lerpf(float a, float b, float t) { return a + (b - a) * t; }
 /* no denormals: a value that decays toward 0 is set to 0 well before (they cost many times a normal operation) */
-static inline float flush(float x) { return fm_fabsf(x) < 1e-15f ? 0.0f : x; }
+AI float absf(float x) { return x < 0.0f ? -x : x; }
+AI float flush(float x) { return absf(x) < 1e-15f ? 0.0f : x; }
 /* a smoother: one step toward target, landing on it when close */
-static inline float glide_to(float z, float target, float a)
+AI float glide_to(float z, float target, float a)
 {
     z += (target - z) * a;
-    return fm_fabsf(target - z) < 1e-6f * (fm_fabsf(target) + 1e-3f) ? target : z;
+    return absf(target - z) < 1e-6f * (absf(target) + 1e-3f) ? target : z;
 }
-static inline uint32_t xorshift(uint32_t *s)
+AI uint32_t xorshift(uint32_t *s)
 {
     uint32_t x = *s;
     x ^= x << 13;
@@ -53,7 +55,7 @@ static inline uint32_t xorshift(uint32_t *s)
     x ^= x << 5;
     return *s = x;
 }
-static inline float rnd_bi(uint32_t *s) { return (float)(int32_t)xorshift(s) * (1.0f / 2147483648.0f); }
+AI float rnd_bi(uint32_t *s) { return (float)(int32_t)xorshift(s) * (1.0f / 2147483648.0f); }
 static inline float rnd_uni(uint32_t *s) { return (float)(xorshift(s) >> 8) * (1.0f / 16777216.0f); }
 static inline float midi_hz(float note) { return 440.0f * fm_exp2f((note - 69.0f) * (1.0f / 12.0f)); }
 
@@ -171,7 +173,7 @@ static inline uint32_t mip_for(uint32_t inc)    /* the mip whose harmonics all s
     return m;
 }
 
-static inline float wt_read(const int16_t *t, uint32_t ph)
+AI float wt_read(const int16_t *t, uint32_t ph)
 {
     uint32_t i = ph >> (32u - WT_BITS);
     float f = (float)(ph & ((1u << (32u - WT_BITS)) - 1u)) * (1.0f / (float)(1u << (32u - WT_BITS)));
@@ -387,98 +389,55 @@ static inline float env_step(uint8_t *st, float *lv, float att, float dec, float
     return *lv;
 }
 
-/* one engine (one ear) of a voice for one control step: m samples added into out (and out2 for a panned mono
- * voice) */
-static void engine_step(voice_t *v, engine_t *E, int ear, uint32_t s, float e1, float vca0, float dvca, float *out,
-                        float *out2, float gl, float gr, uint32_t m)
-{
-    uint32_t i, k, inc[NSUPER], inc2, mip;
-    float l1, pitch, cents, cut, oct, g, G, G2, G3, G4, beta, kk, inv, comp, drive, idrive, pw, dt2, mixs;
+/* what one control step of one engine needs, sample by sample: worked out in the flash, played from the RAM */
+typedef struct {
+    uint32_t inc[NSUPER], inc2;
     const int16_t *ta, *tb, *oa, *ob;
-    float morph = fm_clampf(B.morph[s] + B.lfo2[s] * par[P_L2MORPH] * 0.5f, 0.0f, 1.0f);
-    float xf = B.xf[s], lvl1 = B.lvl1[s], lvl2 = B.lvl2[s], ring = B.ring[s], pmd = B.xmod[s];
-    float a1 = B.hg_a1[s], a2 = B.hg_a2[s], a3 = B.hg_a3[s], hk = B.hg_k[s];
-    float side_norm = 1.0f / (1.0f + 6.0f * B.smix[s] * 0.45f), smix = B.smix[s];
-    float sgn = ear == 0 ? -1.0f : 1.0f;
-    int bin = v->n_eng == 2;
+    float dt2, pw, morph, xf, lvl1, lvl2, ring, pmd, smix, mixs;
+    float a1, a2, a3, hk;                       /* high-pass */
+    float G, G2, G3, G4, beta, kk, inv, comp, drive, idrive;   /* ladder */
+    float vca0, dvca, gl, gr;
+    int super, sync, shape;
+} step_t;
 
-    /* LFO 1 (per engine; the right ear's may be phase-shifted) */
-    if (E->lfo_wait < B.lfo1_delay) {
-        E->lfo_wait += 1.0f;
-        l1 = 0.0f;
-    } else {
-        E->lfo_fade = fm_minf(1.0f, E->lfo_fade + B.lfo1_fade);
-        l1 = lfo_value(B.lfo1_shape, E->lfo_ph, E->lfo_a, E->lfo_b) * E->lfo_fade;
-    }
-    E->lfo_ph += B.lfo1_rate * (float)SEB_CTRL / SEB_SR;
-    if (E->lfo_ph >= 1.0f) {
-        E->lfo_ph -= 1.0f;
-        E->lfo_a = B.lfo1_shape == 6 ? E->lfo_b : rnd_bi(&E->rng);
-        E->lfo_b = rnd_bi(&E->rng);
-    }
-
-    /* drift: a slow random walk, plus each engine's own fixed offset */
-    E->drift += (rnd_bi(&E->rng) - E->drift) * 0.0024f;
-    cents = (E->drift * 20.0f + E->drift_off) * (0.3f + B.drift * 8.0f * 0.0875f) + (bin ? sgn * B.bin_det : 0.0f);
-    pitch = v->cur + B.bend + v->uni_cents * 0.01f + cents * 0.01f + l1 * B.lfo1_pitch + B.lfo2[s] * B.lfo2_pitch * 2.0f;
-
-    inc[0] = (uint32_t)(fm_minf(midi_hz(pitch + B.dds1_semis) / SEB_SR, 0.45f) * F2PH);
-    if (B.super)
-        for (k = 1; k < NSUPER; k++)
-            inc[k] = (uint32_t)((float)inc[0] * B.sdet_ratio[k]);
-    inc2 = (uint32_t)(fm_minf(midi_hz(pitch + B.dds2_semis + e1 * B.e1pitch * 24.0f) / SEB_SR, 0.45f) * F2PH);
-    dt2 = (float)inc2 * PH2F;
-    pw = fm_clampf(B.pw[s] + l1 * B.lfo1_pw * 0.45f + B.lfo2[s] * B.lfo2_pw * 0.45f, 0.05f, 0.95f);
-    mip = mip_for(inc[0]);
-    ta = wt[B.wave_a][mip]; tb = wt[B.wave_b][mip]; oa = wt[B.old_a][mip]; ob = wt[B.old_b][mip];
-
-    /* cutoff: envelope, key tracking, LFO 1, velocity and the ear's offset, in octaves */
-    oct = e1 * B.envamt[s] * 7.0f + B.keytrk * (v->cur - 60.0f) / 12.0f + l1 * B.lfo1_filt * 4.0f +
-          (v->vel - 0.5f) * 4.0f * B.vcf_vel + (bin ? sgn * B.bin_filt : 0.0f);
-    cut = fm_clampf(B.cutoff[s] * fm_exp2f(fm_clampf(oct, -10.0f, 10.0f)), 15.0f, SEB_SR * 0.45f);
-    E->cut_prev = cut;
-    g = fm_tanf(FM_PI * cut / SEB_SR);
-    G = g / (1.0f + g);
-    G2 = G * G; G3 = G2 * G; G4 = G3 * G;
-    beta = 1.0f - G;
-    kk = 4.0f * fm_clampf(B.res[s], 0.0f, 1.15f);
-    inv = 1.0f / (1.0f + kk * G4);
-    comp = 1.0f + 0.6f * kk;                     /* the ladder's loss of level with resonance, partly made up */
-    drive = 0.6f + B.satur * 3.0f;
-    idrive = 1.0f / drive;
-    mixs = side_norm;
-
+/* the samples of one control step: DDS 1, DDS 2, high-pass, ladder, VCA. In RAM, out of the XIP cache's way; it calls
+ * nothing (its helpers are always inlined: fm1-base's tools/ramcode.py checks it at every build) */
+PLAT_RAM_CODE __attribute__((noinline)) void seb_samples(engine_t *E, const step_t *c, float *out, float *out2,
+                                                         uint32_t m)
+{
+    uint32_t i, k;
+    float dt2 = c->dt2, pw = c->pw, morph = c->morph, xf = c->xf, pmd = c->pmd;
     for (i = 0; i < m; i++) {
         uint32_t p0 = E->ph[0], pm = (uint32_t)(int32_t)(E->last2 * pmd * F2PH * 0.999f), q;
         float d1, d2, x, hp, S, y4, u, vv, y1, y2, y3, t;
         int wrapped;
         /* DDS 1 */
         q = p0 + pm;
-        d1 = wt_read(ta, q);
+        d1 = wt_read(c->ta, q);
         if (morph > 0.0f)
-            d1 = lerpf(d1, wt_read(tb, q), morph);
+            d1 = lerpf(d1, wt_read(c->tb, q), morph);
         if (xf > 0.0f)
-            d1 = lerpf(d1, morph > 0.0f ? lerpf(wt_read(oa, q), wt_read(ob, q), morph) : wt_read(oa, q), xf);
-        E->ph[0] = p0 + inc[0];
+            d1 = lerpf(d1, morph > 0.0f ? lerpf(wt_read(c->oa, q), wt_read(c->ob, q), morph) : wt_read(c->oa, q), xf);
+        E->ph[0] = p0 + c->inc[0];
         wrapped = E->ph[0] < p0;
-        if (B.super) {
+        if (c->super) {
             float side = 0.0f;
             for (k = 1; k < NSUPER; k++) {
                 uint32_t pk = E->ph[k] + pm;
-                float sk = wt_read(ta, pk);
+                float sk = wt_read(c->ta, pk);
                 if (morph > 0.0f)
-                    sk = lerpf(sk, wt_read(tb, pk), morph);
+                    sk = lerpf(sk, wt_read(c->tb, pk), morph);
                 side += sk;
-                E->ph[k] += inc[k];
+                E->ph[k] += c->inc[k];
             }
-            d1 = (d1 + side * smix) * mixs;
+            d1 = (d1 + side * c->smix) * c->mixs;
         }
         d1 *= INV16;
         /* DDS 2 (PolyBLEP) */
-        if (B.sync && wrapped)
+        if (c->sync && wrapped)
             E->ph2 = 0;
         t = (float)E->ph2 * PH2F;
-        switch (B.dds2_shape) {
+        switch (c->shape) {
         case 0:
             d2 = 2.0f * t - 1.0f;
             if (t < dt2) { float r = t / dt2; d2 -= r + r - r * r - 1.0f; }
@@ -508,34 +467,101 @@ static void engine_step(voice_t *v, engine_t *E, int ear, uint32_t s, float e1, 
         default:
             d2 = rnd_bi(&E->rng);
         }
-        E->ph2 += inc2;
+        E->ph2 += c->inc2;
         E->last2 = d2;
-        x = d1 * lvl1 + d2 * lvl2 + ring * d1 * d2;
+        x = d1 * c->lvl1 + d2 * c->lvl2 + c->ring * d1 * d2;
         /* high-pass 12 dB */
         {
-            float v3 = x - E->h2, v1 = a1 * E->h1 + a2 * v3, v2 = E->h2 + a2 * E->h1 + a3 * v3;
+            float v3 = x - E->h2, v1 = c->a1 * E->h1 + c->a2 * v3, v2 = E->h2 + c->a2 * E->h1 + c->a3 * v3;
             E->h1 = 2.0f * v1 - E->h1;
             E->h2 = 2.0f * v2 - E->h2;
-            hp = x - hk * v1 - v2;
+            hp = x - c->hk * v1 - v2;
         }
         /* ladder 24 dB: the linear solution for the feedback, then the saturation at the input */
-        S = G3 * beta * E->s1 + G2 * beta * E->s2 + G * beta * E->s3 + beta * E->s4;
-        y4 = (G4 * hp + S) * inv;
-        u = sat((hp - kk * y4) * drive) * idrive;
-        vv = (u - E->s1) * G; y1 = vv + E->s1; E->s1 = y1 + vv;
-        vv = (y1 - E->s2) * G; y2 = vv + E->s2; E->s2 = y2 + vv;
-        vv = (y2 - E->s3) * G; y3 = vv + E->s3; E->s3 = y3 + vv;
-        vv = (y3 - E->s4) * G; y4 = vv + E->s4; E->s4 = y4 + vv;
-        y4 *= comp * (vca0 + dvca * (float)i);
+        S = c->G3 * c->beta * E->s1 + c->G2 * c->beta * E->s2 + c->G * c->beta * E->s3 + c->beta * E->s4;
+        y4 = (c->G4 * hp + S) * c->inv;
+        u = sat((hp - c->kk * y4) * c->drive) * c->idrive;
+        vv = (u - E->s1) * c->G; y1 = vv + E->s1; E->s1 = y1 + vv;
+        vv = (y1 - E->s2) * c->G; y2 = vv + E->s2; E->s2 = y2 + vv;
+        vv = (y2 - E->s3) * c->G; y3 = vv + E->s3; E->s3 = y3 + vv;
+        vv = (y3 - E->s4) * c->G; y4 = vv + E->s4; E->s4 = y4 + vv;
+        y4 *= c->comp * (c->vca0 + c->dvca * (float)i);
         if (out2) {
-            out[i] += y4 * gl;
-            out2[i] += y4 * gr;
+            out[i] += y4 * c->gl;
+            out2[i] += y4 * c->gr;
         } else {
             out[i] += y4;
         }
     }
     E->s1 = flush(E->s1); E->s2 = flush(E->s2); E->s3 = flush(E->s3); E->s4 = flush(E->s4);
     E->h1 = flush(E->h1); E->h2 = flush(E->h2); E->tri = flush(E->tri);
+}
+
+/* one engine (one ear) of a voice for one control step: its control worked out, then its m samples added into out
+ * (and out2 for a panned mono voice) */
+static void engine_step(voice_t *v, engine_t *E, int ear, uint32_t s, float e1, float vca0, float dvca, float *out,
+                        float *out2, float gl, float gr, uint32_t m)
+{
+    uint32_t k, mip;
+    float l1, pitch, cents, cut, oct, g, sgn = ear == 0 ? -1.0f : 1.0f;
+    int bin = v->n_eng == 2;
+    step_t c;
+
+    /* LFO 1 (per engine; the right ear's may be phase-shifted) */
+    if (E->lfo_wait < B.lfo1_delay) {
+        E->lfo_wait += 1.0f;
+        l1 = 0.0f;
+    } else {
+        E->lfo_fade = fm_minf(1.0f, E->lfo_fade + B.lfo1_fade);
+        l1 = lfo_value(B.lfo1_shape, E->lfo_ph, E->lfo_a, E->lfo_b) * E->lfo_fade;
+    }
+    E->lfo_ph += B.lfo1_rate * (float)SEB_CTRL / SEB_SR;
+    if (E->lfo_ph >= 1.0f) {
+        E->lfo_ph -= 1.0f;
+        E->lfo_a = B.lfo1_shape == 6 ? E->lfo_b : rnd_bi(&E->rng);
+        E->lfo_b = rnd_bi(&E->rng);
+    }
+
+    /* drift: a slow random walk, plus each engine's own fixed offset */
+    E->drift += (rnd_bi(&E->rng) - E->drift) * 0.0024f;
+    cents = (E->drift * 20.0f + E->drift_off) * (0.3f + B.drift * 8.0f * 0.0875f) + (bin ? sgn * B.bin_det : 0.0f);
+    pitch = v->cur + B.bend + v->uni_cents * 0.01f + cents * 0.01f + l1 * B.lfo1_pitch + B.lfo2[s] * B.lfo2_pitch * 2.0f;
+
+    c.inc[0] = (uint32_t)(fm_minf(midi_hz(pitch + B.dds1_semis) / SEB_SR, 0.45f) * F2PH);
+    c.super = B.super;
+    if (B.super)
+        for (k = 1; k < NSUPER; k++)
+            c.inc[k] = (uint32_t)((float)c.inc[0] * B.sdet_ratio[k]);
+    c.inc2 = (uint32_t)(fm_minf(midi_hz(pitch + B.dds2_semis + e1 * B.e1pitch * 24.0f) / SEB_SR, 0.45f) * F2PH);
+    c.dt2 = (float)c.inc2 * PH2F;
+    c.pw = fm_clampf(B.pw[s] + l1 * B.lfo1_pw * 0.45f + B.lfo2[s] * B.lfo2_pw * 0.45f, 0.05f, 0.95f);
+    mip = mip_for(c.inc[0]);
+    c.ta = wt[B.wave_a][mip]; c.tb = wt[B.wave_b][mip]; c.oa = wt[B.old_a][mip]; c.ob = wt[B.old_b][mip];
+    c.morph = fm_clampf(B.morph[s] + B.lfo2[s] * par[P_L2MORPH] * 0.5f, 0.0f, 1.0f);
+    c.xf = B.xf[s];
+    c.lvl1 = B.lvl1[s]; c.lvl2 = B.lvl2[s]; c.ring = B.ring[s]; c.pmd = B.xmod[s];
+    c.smix = B.smix[s];
+    c.mixs = 1.0f / (1.0f + 6.0f * B.smix[s] * 0.45f);
+    c.a1 = B.hg_a1[s]; c.a2 = B.hg_a2[s]; c.a3 = B.hg_a3[s]; c.hk = B.hg_k[s];
+    c.sync = B.sync;
+    c.shape = B.dds2_shape;
+
+    /* cutoff: envelope, key tracking, LFO 1, velocity and the ear's offset, in octaves */
+    oct = e1 * B.envamt[s] * 7.0f + B.keytrk * (v->cur - 60.0f) / 12.0f + l1 * B.lfo1_filt * 4.0f +
+          (v->vel - 0.5f) * 4.0f * B.vcf_vel + (bin ? sgn * B.bin_filt : 0.0f);
+    cut = fm_clampf(B.cutoff[s] * fm_exp2f(fm_clampf(oct, -10.0f, 10.0f)), 15.0f, SEB_SR * 0.45f);
+    E->cut_prev = cut;
+    g = fm_tanf(FM_PI * cut / SEB_SR);
+    c.G = g / (1.0f + g);
+    c.G2 = c.G * c.G; c.G3 = c.G2 * c.G; c.G4 = c.G3 * c.G;
+    c.beta = 1.0f - c.G;
+    c.kk = 4.0f * fm_clampf(B.res[s], 0.0f, 1.15f);
+    c.inv = 1.0f / (1.0f + c.kk * c.G4);
+    c.comp = 1.0f + 0.6f * c.kk;               /* the ladder's loss of level with resonance, partly made up */
+    c.drive = 0.6f + B.satur * 3.0f;
+    c.idrive = 1.0f / c.drive;
+    c.vca0 = vca0; c.dvca = dvca; c.gl = gl; c.gr = gr;
+    PLAT_FAR(seb_samples)(E, &c, out, out2, m);
 }
 
 /* a voice for a block: n frames added into L / R */
@@ -761,11 +787,12 @@ static float dl_time, dl_hl1, dl_hl2, dl_hr1, dl_hr2, dl_mix;
 static float ch_p1, ch_p2, ch_wet, ch_d1, ch_d2, ch_lpl, ch_lpr;
 static float drive_sm, master_sm = -1.0f, fb_sm;
 
-static inline float dl_read(const int16_t *b, float d)
+AI float clampf(float x, float lo, float hi) { return x < lo ? lo : x > hi ? hi : x; }
+AI float dl_read(const int16_t *b, float d)
 {
     uint32_t di, i0, i1;
     float fr;
-    d = fm_clampf(d, 1.0f, (float)(DL_LEN - 3u));
+    d = clampf(d, 1.0f, (float)(DL_LEN - 3u));
     di = (uint32_t)d;
     fr = d - (float)di;
     i0 = dl_w + DL_LEN - di - 1u;
@@ -773,55 +800,41 @@ static inline float dl_read(const int16_t *b, float d)
     i1 = i0 == 0 ? DL_LEN - 1u : i0 - 1u;
     return lerpf((float)b[i0], (float)b[i1], fr) * (1.0f / 16384.0f);
 }
-static inline int16_t to16(float x)
-{
-    x = fm_clampf(x * 16384.0f, -32767.0f, 32767.0f);
-    return (int16_t)x;
-}
-static inline float ch_read(const float *b, float d)
+AI int16_t to16(float x) { return (int16_t)clampf(x * 16384.0f, -32767.0f, 32767.0f); }
+AI float ch_read(const float *b, float d)
 {
     uint32_t di = (uint32_t)d, i0 = (ch_w - di - 1u) & (CH_LEN - 1u), i1 = (i0 - 1u) & (CH_LEN - 1u);
     return lerpf(b[i0], b[i1], d - (float)di);
 }
-static inline float tri(float p) { return p < 0.5f ? 4.0f * p - 1.0f : 3.0f - 4.0f * p; }
-static inline float limit(float x)               /* linear to -3 dBFS, then a soft knee to 0 dBFS */
+AI float tri(float p) { return p < 0.5f ? 4.0f * p - 1.0f : 3.0f - 4.0f * p; }
+AI float limit(float x)                          /* linear to -3 dBFS, then a soft knee to 0 dBFS */
 {
-    float a = fm_fabsf(x), y;
+    float a = absf(x), y;
     if (a <= 0.7f)
         return x;
     y = 0.7f + 0.3f * sat((a - 0.7f) / 0.3f);
     return x < 0.0f ? -y : y;
 }
 
-static void effects(float *L, float *R, uint32_t n)
+typedef struct {
+    float drv_g, drv_c, mix_t, fb_t, master_t, time_t, a1, a2, wet_t, tone, hpc, lpc;
+    int pp, drive_on;
+} fx_t;
+
+/* the effects' samples, in RAM as the voices' */
+PLAT_RAM_CODE __attribute__((noinline)) void seb_fx(float *L, float *R, uint32_t n, const fx_t *f)
 {
     uint32_t i;
-    int chorus = (int)par[P_CHORUS], pp = par[P_DPP] > 0.5f;
-    float drv_t = par[P_DRIVE], mix_t = par[P_DMIX], fb_t = par[P_DFB];
-    float master_t = fm_exp2f(par[P_MASTER] * (1.0f / 6.0206f)) * 0.5f;    /* margin for 6-12 voices: the soft limiter catches the rest */
-    float time_t = par[P_DTIME] * 0.001f * SEB_SR;
-    float a1 = chorus == 1 ? 1.7f : chorus == 3 ? 1.5f : 0.0f, a2 = chorus == 2 ? 3.2f : chorus == 3 ? 2.2f : 0.0f;
-    float wet_t = chorus ? 1.0f : 0.0f;
-    float tone = 1.0f - fm_expf(-FM_TWO_PI * par[P_DTONE] / SEB_SR);    /* the repeats' low-pass */
-    float hpc = 1.0f - fm_expf(-FM_TWO_PI * 120.0f / SEB_SR);          /* and their high-pass */
-    float lpc = 1.0f - fm_expf(-FM_TWO_PI * 7000.0f / SEB_SR);         /* the chorus's BBD softness */
-    if (master_sm < 0.0f) {
-        master_sm = master_t;
-        dl_time = time_t;
-    }
     for (i = 0; i < n; i++) {
         float l = L[i], r = R[i];
-        /* drive */
-        drive_sm = glide_to(drive_sm, drv_t, 0.002f);
-        if (drive_sm > 0.0005f) {
-            float g = 1.0f + drive_sm * drive_sm * 12.0f, c = 1.0f / fm_sqrtf(g);
-            l = sat(l * g) * c;
-            r = sat(r * g) * c;
+        if (f->drive_on) {
+            l = sat(l * f->drv_g) * f->drv_c;
+            r = sat(r * f->drv_g) * f->drv_c;
         }
         /* chorus: two modulated lines in opposition, LFO I and II */
-        ch_wet = glide_to(ch_wet, wet_t, 0.001f);
-        ch_d1 = glide_to(ch_d1, a1, 0.0005f);
-        ch_d2 = glide_to(ch_d2, a2, 0.0005f);
+        ch_wet = glide_to(ch_wet, f->wet_t, 0.001f);
+        ch_d1 = glide_to(ch_d1, f->a1, 0.0005f);
+        ch_d2 = glide_to(ch_d2, f->a2, 0.0005f);
         ch_l[ch_w] = l;
         ch_r[ch_w] = r;
         if (ch_wet > 0.001f) {
@@ -831,25 +844,25 @@ static void effects(float *L, float *R, uint32_t n)
             mod = tri(ch_p1) * ch_d1 + tri(ch_p2) * ch_d2;
             wl = ch_read(ch_l, (4.6f + mod) * 0.001f * SEB_SR);
             wr = ch_read(ch_r, (4.6f - mod) * 0.001f * SEB_SR);
-            ch_lpl += (wl - ch_lpl) * lpc;
-            ch_lpr += (wr - ch_lpr) * lpc;
+            ch_lpl += (wl - ch_lpl) * f->lpc;
+            ch_lpr += (wr - ch_lpr) * f->lpc;
             l = l * (1.0f - 0.35f * ch_wet) + ch_lpl * 0.7f * ch_wet;
             r = r * (1.0f - 0.35f * ch_wet) + ch_lpr * 0.7f * ch_wet;
         }
         ch_w = (ch_w + 1u) & (CH_LEN - 1u);
         /* delay: stereo or ping-pong, its repeats filtered and saturated */
-        dl_mix = glide_to(dl_mix, mix_t, 0.001f);
-        fb_sm = glide_to(fb_sm, fb_t, 0.001f);
-        dl_time = glide_to(dl_time, time_t, 0.0003f);
+        dl_mix = glide_to(dl_mix, f->mix_t, 0.001f);
+        fb_sm = glide_to(fb_sm, f->fb_t, 0.001f);
+        dl_time = glide_to(dl_time, f->time_t, 0.0003f);
         {
             float rl = dl_read(dl_l, dl_time), rr = dl_read(dl_r, dl_time), fl, fr;
-            dl_hl1 += (rl - dl_hl1) * hpc;                 /* high-pass: what's left after a 120 Hz low-pass */
-            dl_hr1 += (rr - dl_hr1) * hpc;
-            dl_hl2 += ((rl - dl_hl1) - dl_hl2) * tone;
-            dl_hr2 += ((rr - dl_hr1) - dl_hr2) * tone;
+            dl_hl1 += (rl - dl_hl1) * f->hpc;           /* high-pass: what's left after a 120 Hz low-pass */
+            dl_hr1 += (rr - dl_hr1) * f->hpc;
+            dl_hl2 += ((rl - dl_hl1) - dl_hl2) * f->tone;
+            dl_hr2 += ((rr - dl_hr1) - dl_hr2) * f->tone;
             fl = sat(dl_hl2 * fb_sm);
             fr = sat(dl_hr2 * fb_sm);
-            if (pp) {
+            if (f->pp) {
                 dl_l[dl_w] = to16(l * 0.5f + r * 0.5f + fr);
                 dl_r[dl_w] = to16(fl);
             } else {
@@ -861,13 +874,39 @@ static void effects(float *L, float *R, uint32_t n)
             l += rl * dl_mix;
             r += rr * dl_mix;
         }
-        master_sm = glide_to(master_sm, master_t, 0.002f);
+        master_sm = glide_to(master_sm, f->master_t, 0.002f);
         L[i] = limit(l * master_sm);
         R[i] = limit(r * master_sm);
     }
     /* no denormals in the feedback's filters */
     dl_hl1 = flush(dl_hl1); dl_hr1 = flush(dl_hr1); dl_hl2 = flush(dl_hl2); dl_hr2 = flush(dl_hr2);
     ch_lpl = flush(ch_lpl); ch_lpr = flush(ch_lpr);
+}
+
+static void effects(float *L, float *R, uint32_t n)
+{
+    fx_t f;
+    int chorus = (int)par[P_CHORUS];
+    f.pp = par[P_DPP] > 0.5f;
+    f.mix_t = par[P_DMIX];
+    f.fb_t = par[P_DFB];
+    f.master_t = fm_exp2f(par[P_MASTER] * (1.0f / 6.0206f)) * 0.5f;   /* margin for 6-12 voices: the limiter catches the rest */
+    f.time_t = par[P_DTIME] * 0.001f * SEB_SR;
+    f.a1 = chorus == 1 ? 1.7f : chorus == 3 ? 1.5f : 0.0f;
+    f.a2 = chorus == 2 ? 3.2f : chorus == 3 ? 2.2f : 0.0f;
+    f.wet_t = chorus ? 1.0f : 0.0f;
+    f.tone = 1.0f - fm_expf(-FM_TWO_PI * par[P_DTONE] / SEB_SR);   /* the repeats' low-pass */
+    f.hpc = 1.0f - fm_expf(-FM_TWO_PI * 120.0f / SEB_SR);          /* and their high-pass */
+    f.lpc = 1.0f - fm_expf(-FM_TWO_PI * 7000.0f / SEB_SR);         /* the chorus's BBD softness */
+    drive_sm = glide_to(drive_sm, par[P_DRIVE], 0.3f);             /* per block: ~20 ms */
+    f.drive_on = drive_sm > 0.0005f;
+    f.drv_g = 1.0f + drive_sm * drive_sm * 12.0f;
+    f.drv_c = 1.0f / fm_sqrtf(f.drv_g);
+    if (master_sm < 0.0f) {
+        master_sm = f.master_t;
+        dl_time = f.time_t;
+    }
+    PLAT_FAR(seb_fx)(L, R, n, &f);
 }
 
 /* ------------------------------------------------------------------------------------------------- render */

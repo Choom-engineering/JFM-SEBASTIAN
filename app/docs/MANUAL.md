@@ -5,11 +5,16 @@ oreille, légèrement désaccordés, filtrés et modulés différemment : le son
 
 ![La page PERFORM](img/screen.png "La page PERFORM")
 
+## Au démarrage
+
+Un trait ambre s'ouvre, le nom monte, l'éditeur s'inscrit puis le numéro de ton unité ; Sebastian est prêt en moins
+de trois secondes. N'importe quelle touche, bouton ou encodeur passe directement au panneau.
+
 ## L'écran
 
-- **En haut**, l'afficheur vert : le numéro du son (F01 à F10 pour l'usine, U01 à U16 pour les tiens), son nom,
-  une étoile quand tu l'as modifié, et le nombre de voix qui jouent.
-- **Les onglets** : PERF, OSC, FILT, ENV, LFO, VOICE, FX. L'onglet actif est souligné en rouge.
+- **En haut** : le numéro du son (F01 à F11 pour l'usine, U01 à U16 pour les tiens), son nom, une étoile quand tu
+  l'as modifié, le nombre de voix qui jouent, et le tempo quand l'arpégiateur ou le séquenceur tourne.
+- **Les onglets** : PERF, OSC, FILT, ENV, LFO, VOICE, FX, ARP. L'onglet actif est souligné.
 - **La ligne active** : son titre, sa position (« 2/5 ») et ses quatre réglages, tenus par K1 à K4.
 - **En dessous**, les autres lignes de la page, en petit, avec leurs valeurs.
 - **En bas** : l'octave du clavier, le mode de voix (POLY, MONO, UNI) et BIN si le binaural est actif, et la charge
@@ -23,9 +28,11 @@ oreille, légèrement désaccordés, filtrés et modulés différemment : le son
 | K1 à K4 | les quatre réglages de la ligne ; tourner vite va plus loin |
 | SELECT | la ligne de la page |
 | ALGORITHM | la forme d'onde du DDS 1, depuis n'importe quelle page |
-| PRESET | le son : F01 à F10, puis U01 à U16 |
+| PRESET | le son : F01 à F11, puis U01 à U16 |
 | SAVE | enregistrer : PRESET choisit l'emplacement U01 à U16, SAVE à nouveau écrit ; un bouton de page annule |
-| PLAY | HOLD : les notes restent jusqu'au prochain appui |
+| ARP | l'arpégiateur en marche ou arrêté, et sa page |
+| SEQ | la page du séquenceur ; à nouveau sur cette page : l'enregistrement pas à pas |
+| PLAY | le séquenceur joue ou s'arrête ; tenu une seconde : HOLD (les notes, ou l'arpège, restent) |
 | OCT− / OCT+ | l'octave du clavier (de −2 à +2) |
 | REC tenu une seconde | Bluetooth MIDI en marche ou arrêté |
 | MASTER | le volume |
@@ -41,10 +48,36 @@ Le clavier est sensible à la vélocité ; appuyer plus fort sur une touche tenu
 | FILT | HPF / LADDER ; TRACKING (suivi de clavier, saturation, vélocité) |
 | ENV | ENV 1 - VCF ; ENV 2 - VCA ; VELOCITY |
 | LFO | LFO 1 ; LFO 1 MORE (délai, fondu, PW, synchro clavier) ; LFO 2 ; LFO 2 MORE |
-| VOICE | BINAURAL (marche, désaccord, décalage de filtre, phase du LFO entre les oreilles) ; VOICING (mode, désaccord d'unisson, glide, dérive) ; CONTROL (amplitude du pitch bend) |
+| VOICE | BINAURAL (marche, désaccord, décalage de filtre, phase du LFO entre les oreilles) ; VOICING (mode, désaccord d'unisson, glide, dérive) ; SYSTEM (amplitude du pitch bend, thème DARK / LIGHT, processeur 360 / 396 MHz) |
 | FX | DRIVE / CHORUS (avec le volume du son) ; DELAY (temps jusqu'à 600 ms, réinjection, tonalité, ping-pong) |
+| ARP | ARPEGGIATOR (marche, mode, division, octaves) ; GATE / CLOCK (durée des notes, tempo, synchro) ; SEQUENCER (longueur, division, durée, swing) |
 
-![La page OSC, ligne SUPER / RING](img/screen-osc.png "OSC") ![La page VOICE](img/screen-voice.png "VOICE")
+![La page OSC, ligne SUPER / RING](img/screen-osc.png "OSC") ![Le séquenceur](img/screen-voice.png "SEQ")
+
+## Arpégiateur
+
+ARP l'allume ; joue un accord. Modes UP, DOWN, UP-DN, RANDOM et ORDER (l'ordre où tu as joué), divisions de 1/4 à
+1/32 (triolets compris), sur une à quatre octaves. Avec HOLD (PLAY tenu), l'arpège continue touches relâchées ; un
+nouvel accord le remplace.
+
+## Séquenceur
+
+16 pas, une note ou un accord de quatre notes par pas. SEQ ouvre sa page ; SEQ à nouveau enregistre : joue une note
+ou un accord, relâche, c'est le pas suivant ; PLAY ajoute un silence ; SEQ termine. PLAY lance et arrête la lecture ;
+pendant qu'elle joue, une touche transpose la séquence. Le pas courant s'allume sur les touches blanches. La séquence,
+le tempo et les réglages de l'arpégiateur sont enregistrés avec SAVE.
+
+## Horloge
+
+TEMPO de 40 à 240 BPM. SYNC AUTO suit l'horloge MIDI dès qu'elle arrive (Ableton Live, un KeyStep), avec ses
+messages Start et Stop, et revient au tempo interne quand elle s'arrête ; INT l'ignore ; MIDI ne suit qu'elle.
+
+## Thème et processeur
+
+VOICE, ligne SYSTEM : THEME DARK (noir, typographie blanche, accent ambre) ou LIGHT (la façade du plugin). CPU
+360 MHz ou 396 MHz, appliqué au prochain démarrage : 396 MHz donne environ 10 % de marge en plus, mais dépasse la
+fréquence garantie par le fabricant de la puce ; si le FM-1 ne démarre pas correctement, il repart de lui-même à
+360 MHz.
 
 ## Voix et processeur
 

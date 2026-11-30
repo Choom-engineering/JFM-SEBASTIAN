@@ -9,7 +9,9 @@ Firmware pour le **M-VAVE FM-1** : un polysynthé hybride binaural, portage emba
 - 2 enveloppes, LFO 1 par voix (délai, fondu, déphasage entre les oreilles), LFO 2 global, dérive, glide
 - drive, chorus I / II / I+II, délai stéréo 600 ms ping-pong, limiteur doux
 - les deux cœurs du FM-1 se partagent les voix ; les voix suivent la charge du processeur
-- 10 sons d'usine (ceux du plugin), 16 emplacements utilisateur ; MIDI USB, TRS et Bluetooth
+- 11 sons d'usine (ceux du plugin, dont Bradbury), 16 emplacements utilisateur ; MIDI USB, TRS et Bluetooth
+- arpégiateur (5 modes), séquenceur 16 pas avec enregistrement pas à pas, horloge interne ou MIDI
+- intro animée, thème sombre ou clair, processeur 360 ou 396 MHz au choix
 
 **Installer** : <https://choom-engineering.github.io/JFM-SEBASTIAN/install/> (Chrome ou Edge, FM-1 en USB),
 une fois la première version publiée. Le [manuel](app/docs/MANUAL.md).

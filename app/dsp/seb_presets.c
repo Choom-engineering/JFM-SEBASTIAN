@@ -85,13 +85,26 @@ static const pv_t DRIFTSEQ[] = {
     {P_E2A, 0.002f}, {P_E2D, 0.25f}, {P_E2S, 0.0f}, {P_E2R, 0.1f},
     {P_BIN, 1}, {P_BINFILT, 0.5f}, {P_DMIX, 0.3f}, {P_DTIME, 250}, {P_DFB, 0.55f}, END};
 
+static const pv_t BRADBURY[] = {   /* the plugin preset "Bradbury" (Bradbury.sebastian), every parameter */
+    {P_BEND, 8}, {P_BINDET, 0.4f}, {P_BINFILT, 0.8118f}, {P_BINLFO, 0.4573f}, {P_BIN, 1}, {P_CHORUS, 1},
+    {P_DDS1_LVL, 0.8f}, {P_DDS1_MORPH, 0}, {P_DDS1_OCT, 0}, {P_DDS1_SUPER, 1}, {P_DDS1_SDET, 0.45f},
+    {P_DDS1_SMIX, 0.8f}, {P_DDS1_WAVE, 2}, {P_DDS2_COARSE, 0}, {P_DDS2_FINE, 7}, {P_DDS2_LVL, 0.25f},
+    {P_DDS2_OCT, -1}, {P_DDS2_PW, 0.5f}, {P_DDS2_SHAPE, 0}, {P_DDS2_SYNC, 0}, {P_DFB, 0.7791f}, {P_DMIX, 0.3006f},
+    {P_DPP, 1}, {P_DTIME, 420}, {P_DTONE, 3999.9998f}, {P_DRIFT, 0.6162f}, {P_DRIVE, 0.3034f}, {P_E1A, 0.9f},
+    {P_E1D, 2.5f}, {P_E1R, 2}, {P_E1S, 0.35f}, {P_E1PITCH, 0}, {P_E2A, 0.6f}, {P_E2D, 1}, {P_E2R, 2.5f},
+    {P_E2S, 0.9f}, {P_HPF, 10}, {P_L1DELAY, 0}, {P_L1FADE, 1.5f}, {P_L1SYNC, 0}, {P_L1RATE, 7.067f}, {P_L1SHAPE, 0},
+    {P_L1FILT, 0.15f}, {P_L1PW, 0}, {P_L1PITCH, 0}, {P_L2RATE, 0.5f}, {P_L2SHAPE, 1}, {P_L2MORPH, 0}, {P_L2PW, 0},
+    {P_L2PITCH, 0}, {P_MASTER, -6.3119f}, {P_GLIDE, 0}, {P_RING, 0}, {P_UNIDET, 0.3138f}, {P_VCAVEL, 0.5f},
+    {P_CUTOFF, 1644.1133f}, {P_ENVAMT, 0.45f}, {P_KEYTRK, 0.6f}, {P_RES, 0.15f}, {P_SAT, 0.2f}, {P_VCFVEL, 0.3f},
+    {P_MODE, 0}, {P_XMOD, 0}, END};
+
 static const struct {
     const char *name;
     const pv_t *v;
 } FACTORY[SEB_FACTORY_COUNT] = {
     {"INIT", INIT}, {"BINAURAL PAD", PAD}, {"SUPER LEAD", LEAD}, {"LADDER BASS", BASS},
     {"VOWEL KEYS", VOWEL}, {"SYNC SCREAM", SYNC}, {"GLASS BELLS", BELLS}, {"X-MOD METAL", METAL},
-    {"ORGAN BARS", ORGAN}, {"DRIFT SEQ", DRIFTSEQ},
+    {"ORGAN BARS", ORGAN}, {"DRIFT SEQ", DRIFTSEQ}, {"BRADBURY", BRADBURY},
 };
 
 const char *seb_factory_name(int i) { return i >= 0 && i < SEB_FACTORY_COUNT ? FACTORY[i].name : ""; }

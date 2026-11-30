@@ -26,7 +26,7 @@ enum {
 };
 
 enum { PT_FLOAT, PT_CHOICE, PT_BOOL };
-enum { U_NONE, U_HZ, U_S, U_MS, U_DB, U_OCT, U_ST, U_CT };
+enum { U_NONE, U_HZ, U_S, U_MS, U_DB, U_OCT, U_ST, U_CT, U_PCT, U_BPM, U_INT };
 
 typedef struct {
     const char *id;        /* the plugin's parameter id (presets) */
@@ -38,6 +38,12 @@ typedef struct {
 
 extern const seb_param_t SEB_PARAMS[P_COUNT];
 extern const char *const SEB_WAVE_NAMES[16];
+
+/* the same, for any parameter's definition (the app's own settings use seb_param_t too) */
+float seb_def_to_norm(const seb_param_t *d, float v);
+float seb_def_from_norm(const seb_param_t *d, float n);
+float seb_def_clamp(const seb_param_t *d, float v);
+void seb_def_text(const seb_param_t *d, float v, char *b);
 
 /* real value <-> 0..1 position, as the plugin's ranges */
 float seb_param_to_norm(int p, float v);

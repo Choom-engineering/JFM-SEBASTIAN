@@ -9,6 +9,8 @@
 #define APP_BLOCK 256u                          /* frames per audio block: 5.8 ms at 44.1 kHz */
 #define APP_TOUCH                               /* velocity and pressure from the keys (lib/touch.h) */
 #define APP_CANVAS_PX (240u * 80u)              /* the screen drawn in three bands: room in the pool for the sound */
+#define APP_CPU_396                             /* 360 or 396 MHz, the player's choice, at each start (app_cpu_396) */
+int app_cpu_396(void);
 #define APP_BLE_AT_BOOT (!seb_ble_off())        /* Bluetooth MIDI at power-on unless switched off (REC held) */
 int seb_ble_off(void);
 
