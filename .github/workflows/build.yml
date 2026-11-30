@@ -1,0 +1,120 @@
+# Sebastian FM-1: every push is tested and built (the .fwsc is in the run's artifacts);
+# a tag vX.Y.Z also makes a GitHub release and publishes the site (installer, browser emulator, manual) on Pages.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install Pillow fonttools
+      - name: the engine alone (presets, levels, clicks, cost)
+        run: sh tools/engine_test.sh
+      - name: the app in fm1-base's host simulator (panel, screen, presets, MIDI)
+        run: |
+          python3 base/tools/build.py app --host
+          app/build/host/sebastian_host app/tests/basic.txt app/build/host
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tests-audio-and-screens
+          path: |
+            build/engine_test/*.wav
+            app/build/host/*.png
+            app/build/host/*.wav
+
+  firmware:
+    needs: test
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install Pillow fonttools
+      - name: JieLi's toolchain and the AC79 SDK's three files (pinned, checked)
+        run: sh base/tools/setup_toolchain.sh --only jieli,ac79-sdk
+      - name: build the firmware
+        id: build
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            python3 base/tools/build.py app --release "$VERSION"
+          else
+            VERSION="dev-${GITHUB_SHA::7}"
+            python3 base/tools/build.py app
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          ls -l app/build/*.fwsc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sebastian-firmware
+          path: |
+            app/build/*.fwsc
+            app/build/firmware.json
+      - name: release (tags)
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: app/build/*.fwsc
+          body: |
+            Sebastian ${{ steps.build.outputs.version }} pour M-VAVE FM-1.
+            Installer : https://choom-engineering.github.io/JFM-SEBASTIAN/install/ (Chrome ou Edge, FM-1 en USB),
+            ou en ligne de commande : python3 base/tools/fm1_install.py sebastian-${{ steps.build.outputs.version }}.fwsc
+
+  site:
+    if: github.ref_type == 'tag'
+    needs: firmware
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install Pillow fonttools
+      - uses: mymindstorm/setup-emsdk@v14
+      - uses: actions/download-artifact@v4
+        with:
+          name: sebastian-firmware
+          path: app/build
+      - name: the browser emulator, then the site
+        run: |
+          sh base/tools/setup_toolchain.sh --only fm1-reader
+          python3 base/tools/build.py app --web
+          VERSION="${{ needs.firmware.outputs.version }}"
+          python3 base/tools/make_site.py app "app/build/sebastian-${VERSION}.fwsc" "$VERSION" _site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4

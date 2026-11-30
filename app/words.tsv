@@ -1,0 +1,10 @@
+# Sebastian FM-1: the words a screen reader (fm1-reader) says for the text on the screen <TAB> what to say
+# url: https://choom-engineering.github.io/JFM-SEBASTIAN/words/
+SEBASTIAN	Sebastian
+BIN	binaural
+DDS 1	D D S 1
+DDS 2	D D S 2
+RESO	resonance
+VCF	filter
+VCA	amplifier
+HPF	high pass

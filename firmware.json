@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "sebastian",
+  "name": "Bradbury Apartments Instruments",
+  "author": "Bradbury Apartments Instruments",
+  "license": "MIT",
+  "tagline": "binaural hybrid polysynth",
+  "description": "Sebastian, a binaural hybrid polysynth after the Super 6 school: 6 stereo voices (12 engines), wavetable DDS with a 7-oscillator Super stack, PolyBLEP DDS with sync, cross and ring modulation, a 24 dB ladder, drift, chorus and delay.",
+  "tags": ["synth"],
+  "install": "https://choom-engineering.github.io/JFM-SEBASTIAN/install/",
+  "site": "https://choom-engineering.github.io/JFM-SEBASTIAN/",
+  "source": "https://github.com/Choom-engineering/JFM-SEBASTIAN",
+  "hardware": {
+    "models": ["FM-1"],
+    "flash": ["856014", "B36014"],
+    "features": ["bluetooth-midi", "usb-audio-in", "usb-audio-out", "second-core", "velocity", "pressure", "screen-reader"]
+  },
+  "credits": "Built on fm1-base (Charles Vestal) and felucca-bsp (Leo Kuroshita), MPL-2.0. Wordmark set in Syncopate (Apache 2.0)."
+}

@@ -1,0 +1,126 @@
+/* Sebastian FM-1 — the engine alone, on a computer: every factory preset rendered to WAV, checked for NaN and level,
+ * a wavetable change checked for clicks, and the render's cost measured. No FM-1 or toolchain needed:
+ *   sh tools/engine_test.sh            (cc -DPLAT_HOST, fm1-base's include/ for fastmath.h and plat.h) */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include "seb_engine.h"
+#include "seb_presets.h"
+
+#define SR 44100
+#define BLOCK 256
+
+static int fake_run(void (*fn)(uint32_t), uint32_t arg) { fn(arg); return 1; }   /* the second core, in turn */
+static int fake_wait(void) { return 0; }
+
+static void wav(const char *path, const float *L, const float *R, int n)
+{
+    FILE *f = fopen(path, "wb");
+    uint32_t data = (uint32_t)n * 4u, v;
+    uint16_t h;
+    int i;
+    if (!f)
+        return;
+    fwrite("RIFF", 1, 4, f); v = 36 + data; fwrite(&v, 4, 1, f); fwrite("WAVEfmt ", 1, 8, f);
+    v = 16; fwrite(&v, 4, 1, f); h = 1; fwrite(&h, 2, 1, f); h = 2; fwrite(&h, 2, 1, f);
+    v = SR; fwrite(&v, 4, 1, f); v = SR * 4; fwrite(&v, 4, 1, f); h = 4; fwrite(&h, 2, 1, f); h = 16; fwrite(&h, 2, 1, f);
+    fwrite("data", 1, 4, f); fwrite(&data, 4, 1, f);
+    for (i = 0; i < n; i++) {
+        int16_t a = (int16_t)lrintf(fmaxf(-1.f, fminf(1.f, L[i])) * 32767.f);
+        int16_t b = (int16_t)lrintf(fmaxf(-1.f, fminf(1.f, R[i])) * 32767.f);
+        fwrite(&a, 2, 1, f);
+        fwrite(&b, 2, 1, f);
+    }
+    fclose(f);
+}
+
+static double now_s(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec + t.tv_nsec * 1e-9;
+}
+
+int main(int argc, char **argv)
+{
+    const char *out = argc > 1 ? argv[1] : ".";
+    static float L[SR * 5], R[SR * 5];
+    const int chord[4] = {48, 55, 62, 67};
+    int p, i, ok = 1;
+    double t0 = now_s();
+    seb_init();
+    printf("seb_init (wavetables) : %.1f ms on this computer\n", (now_s() - t0) * 1e3);
+
+    for (p = 0; p < SEB_FACTORY_COUNT; p++) {
+        int n = SR * 4, pos;
+        float peak = 0, corr_n = 0, el = 0, er = 0;
+        double t, rms = 0;
+        char path[512], name[64];
+        seb_all_notes_off(1);
+        seb_factory_load(p);
+        t = now_s();
+        for (pos = 0; pos < n; pos += BLOCK) {
+            if (pos == 0)
+                for (i = 0; i < 4; i++) seb_note_on(chord[i], 0.8f);
+            if (pos == SR * 2)
+                for (i = 0; i < 4; i++) seb_note_off(chord[i]);
+            seb_render(L + pos, R + pos, BLOCK, fake_run, fake_wait);
+        }
+        t = now_s() - t;
+        for (i = 0; i < n; i++) {
+            if (!isfinite(L[i]) || !isfinite(R[i]))
+                ok = 0;
+            peak = fmaxf(peak, fmaxf(fabsf(L[i]), fabsf(R[i])));
+            rms += (double)L[i] * L[i];
+        }
+        for (i = SR; i < 2 * SR; i++) {         /* left/right correlation while held: the binaural width */
+            corr_n += L[i] * R[i]; el += L[i] * L[i]; er += R[i] * R[i];
+        }
+        printf("%-14s peak %.2f  rms %.3f  L/R corr %+.2f  host %.1f%% of real time %s\n", seb_factory_name(p), peak,
+               sqrt(rms / n), corr_n / sqrtf(el * er + 1e-12f), t / 4.0 * 100.0, peak > 1.0f ? "CLIP" : "");
+        if (peak > 1.0f || peak < 0.01f)
+            ok = 0;
+        snprintf(name, sizeof name, "%s", seb_factory_name(p));
+        for (i = 0; name[i]; i++)
+            if (name[i] == ' ') name[i] = '_';
+        snprintf(path, sizeof path, "%s/%02d_%s.wav", out, p, name);
+        wav(path, L, R, n);
+    }
+
+    /* the worst case: 12 mono voices, Super on, chorus and delay */
+    {
+        int pos, n = SR * 2;
+        double t;
+        seb_all_notes_off(1);
+        seb_factory_load(0);
+        seb_set(P_BIN, 0); seb_set(P_DDS1_SUPER, 1); seb_set(P_DDS2_LVL, 0.5f); seb_set(P_DDS1_MORPH, 0.5f);
+        seb_set(P_CHORUS, 3); seb_set(P_DMIX, 0.3f);
+        for (i = 0; i < 12; i++) seb_note_on(40 + i * 3, 0.9f);
+        t = now_s();
+        for (pos = 0; pos < n; pos += BLOCK) seb_render(L + pos, R + pos, BLOCK, 0, 0);
+        t = now_s() - t;
+        printf("12 voices Super+morph+FX: %d active, host %.2f%% of real time = %.0f ns per voice-sample\n",
+               seb_active_voices(), t / 2.0 * 100.0, t * 1e9 / (n * 12.0));
+    }
+
+    /* clicks: the wave changes every 250 ms under a held chord */
+    {
+        int pos, n = SR * 3, w = 2;
+        float hold = 0, sw = 0;
+        seb_all_notes_off(1);
+        seb_factory_load(1);
+        seb_note_on(57, 0.8f); seb_note_on(64, 0.8f);
+        for (pos = 0; pos < n; pos += BLOCK) {
+            if (pos >= SR / 2 && (pos / BLOCK) % 43 == 0) { w = (w + 5) % 16; seb_set(P_DDS1_WAVE, (float)w); }
+            seb_render(L + pos, R + pos, BLOCK, 0, 0);
+        }
+        for (i = SR / 4 + 1; i < SR / 2; i++) hold = fmaxf(hold, fabsf(L[i] - L[i - 1]));
+        for (i = SR / 2 + 1; i < n; i++) sw = fmaxf(sw, fabsf(L[i] - L[i - 1]));
+        printf("wave changes: largest sample step %.4f held, %.4f while switching (x%.1f)\n", hold, sw, sw / hold);
+        if (sw > hold * 3.0f) ok = 0;
+    }
+    printf(ok ? "\nALL OK\n" : "\nFAILED\n");
+    return ok ? 0 : 1;
+}

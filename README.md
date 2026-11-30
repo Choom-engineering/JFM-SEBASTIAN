@@ -1,0 +1,50 @@
+# SEBASTIAN — Bradbury Apartments Instruments
+
+Firmware pour le **M-VAVE FM-1** : un polysynthé hybride binaural, portage embarqué du plugin Sebastian.
+
+- 6 voix binaurales (12 moteurs) ou 12 voix mono ; Poly, Mono legato, Unisson 2 / 4 / 6
+- DDS 1 : 16 tables d'onde à mips (sans repliement), morphing, pile **Super** de 7 oscillateurs
+- DDS 2 : PolyBLEP (dent de scie, impulsion PWM, triangle, bruit), sync, modulation croisée et en anneau
+- passe-haut 12 dB, ladder 24 dB à rétroaction sans délai (TPT) avec saturation
+- 2 enveloppes, LFO 1 par voix (délai, fondu, déphasage entre les oreilles), LFO 2 global, dérive, glide
+- drive, chorus I / II / I+II, délai stéréo 600 ms ping-pong, limiteur doux
+- les deux cœurs du FM-1 se partagent les voix ; les voix suivent la charge du processeur
+- 10 sons d'usine (ceux du plugin), 16 emplacements utilisateur ; MIDI USB, TRS et Bluetooth
+
+**Installer** : <https://choom-engineering.github.io/JFM-SEBASTIAN/install/> (Chrome ou Edge, FM-1 en USB),
+une fois la première version publiée. Le [manuel](app/docs/MANUAL.md).
+
+## Construire
+
+Chaque push sur `main` est testé et compilé par GitHub Actions ; le `.fwsc` est dans les artefacts du run.
+Un tag `vX.Y.Z` publie une release et le site (installateur, émulateur navigateur, manuel).
+
+En local :
+
+```sh
+git clone --recursive https://github.com/Choom-engineering/JFM-SEBASTIAN && cd JFM-SEBASTIAN
+pip3 install Pillow fonttools
+sh tools/engine_test.sh                                  # le moteur seul : WAV, niveaux, clics, coût
+python3 base/tools/build.py app --host                   # le simulateur de fm1-base, puis son scénario :
+app/build/host/sebastian_host app/tests/basic.txt app/build/host
+sh base/tools/setup_toolchain.sh --only jieli,ac79-sdk   # la chaîne JieLi (Docker sur macOS)
+python3 base/tools/build.py app                          # app/build/sebastian.fwsc
+```
+
+## Organisation
+
+```
+app/app.c, app.h        le panneau, l'écran, les presets, le MIDI (build unitaire de fm1-base)
+app/dsp/                le moteur (C99, float) : seb_engine, seb_params, seb_presets
+app/fm1.toml            la configuration du build
+app/tests/basic.txt     le scénario du simulateur
+tools/engine_test.*     le test du moteur seul
+tools/make_logo.py      le logo (Syncopate) -> app/logo.h
+base/                   fm1-base (sous-module, MPL-2.0), avec felucca-bsp
+```
+
+## Licences
+
+Le code de Sebastian est sous licence MIT. fm1-base et felucca-bsp sont sous MPL-2.0 (non modifiés, en
+sous-module). Syncopate est sous licence Apache 2.0 (`tools/assets`). M-VAVE et FM-1 sont des marques de leurs
+propriétaires ; Sebastian n'est pas affilié à M-VAVE.

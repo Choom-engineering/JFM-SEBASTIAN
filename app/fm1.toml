@@ -1,0 +1,22 @@
+# Sebastian FM-1 — build settings (fm1-base tools/build.py)
+name = "SEBASTIAN"
+id_prefix = "FM-1_57"            # package identity: dev FM-1_5700, releases FM-1_57XXYYZZ
+usb_manufacturer = "Bradbury Apartments Instruments"
+usb_product = "SEBASTIAN FM-1"
+o2 = ["dsp/*.c"]                 # the engine, its parameters and presets: -O2, outside the unity build
+include = ["dsp"]                # the engine's headers, for app.c
+ble = true                       # Bluetooth MIDI with a computer or a tablet
+ble_stack = "own"                # fm1-base's own stack: no AC79 SDK beyond the package's three files, less flash and RAM
+cpu2 = true                      # the second core renders half the voices
+cpu2_fallback = true             # if it fails: one core until power-off, not a restart
+# the site and firmware hubs
+tagline = "binaural hybrid polysynth"
+repo = "https://github.com/Choom-engineering/JFM-SEBASTIAN"
+licence = "MIT"
+credits = "Built on fm1-base (Charles Vestal) and felucca-bsp (Leo Kuroshita), MPL-2.0. Wordmark set in Syncopate (Apache 2.0)."
+author = "Bradbury Apartments Instruments"
+description = "Sebastian, a binaural hybrid polysynth after the Super 6 school: 6 stereo voices (12 engines), wavetable DDS with a 7-oscillator Super stack, PolyBLEP DDS with sync, cross and ring modulation, a 24 dB ladder, drift, chorus and delay."
+tags = ["synth"]
+install = "https://choom-engineering.github.io/JFM-SEBASTIAN/install/"
+site = "https://choom-engineering.github.io/JFM-SEBASTIAN/"
+screenshot = "docs/img/screen.png"
