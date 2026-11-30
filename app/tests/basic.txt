@@ -11,8 +11,14 @@ wait 1200
 expect intro 0
 expect program 0
 expect chord 13
+expect arp 1
 shot boot.png
-# RBATTY: one key, the VANGELIS chord, strummed: five voices
+# RBATTY: its arpeggio off, one key is the chord, strummed: five voices
+tap ARP
+wait 40
+expect arp 0
+tap HOME
+wait 40
 wav rbatty.wav
 key 7 down 100
 wait 120

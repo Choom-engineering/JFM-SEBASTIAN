@@ -58,7 +58,7 @@ Le clavier est sensible à la vélocité ; appuyer plus fort sur une touche tenu
 
 | | | |
 | --- | --- | --- |
-| F01 RBATTY | pad lent, accord VANGEL 2 | F11 BINAURAL PAD |
+| F01 RBATTY | pad lent, accord VANGEL 2 arpégé (UP-DN, croches) | F11 BINAURAL PAD |
 | F02 RACHAEL | pad lumineux et doux, accord ADD9 | F12 SUPER LEAD |
 | F03 GAFF | lead qui dérive, vibrato opposé dans chaque oreille | F13 LADDER BASS |
 | F04 PRIS | lead sombre, vibrato tardif, glide | F14 VOWEL KEYS |
@@ -83,7 +83,7 @@ fois ; le relâchement du précédent cède sa place. Sans binaural, 12 voix : l
 
 ## Arpégiateur
 
-ARP l'allume ; joue un accord. Un son peut avoir son propre arpège (TYRELL, KOWALSKI) : il le rappelle quand tu le
+ARP l'allume ; joue un accord. Un son peut avoir son propre arpège (RBATTY, TYRELL, KOWALSKI) : il le rappelle quand tu le
 choisis, et SAVE garde l'arpège en cours avec ton son. Modes UP, DOWN, UP-DN, RANDOM et ORDER (l'ordre où tu as joué), divisions de 1/4 à
 1/32 (triolets compris), sur une à quatre octaves. Avec HOLD (PLAY tenu), l'arpège continue touches relâchées ; un
 nouvel accord le remplace.

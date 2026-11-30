@@ -208,7 +208,7 @@ static const struct {
     const pv_t *v;
     uint8_t chord, strum, arp, arp_gate, arp_oct;
 } FACTORY[SEB_FACTORY_COUNT] = {
-    {"RBATTY", RBATTY, CH_VANGEL2, 14, ARP_OFF},
+    {"RBATTY", RBATTY, CH_VANGEL2, 14, ARP(2, 1, 85, 1)},   /* its chord arpeggiated up and down in eighths */
     {"RACHAEL", RACHAEL, CH_ADD9, 25, ARP_OFF},
     {"GAFF", GAFF, CH_OFF, 0, ARP_OFF},
     {"PRIS", PRIS, CH_OFF, 0, ARP_OFF},
