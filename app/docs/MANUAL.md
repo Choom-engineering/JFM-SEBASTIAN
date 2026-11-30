@@ -12,7 +12,7 @@ de trois secondes. N'importe quelle touche, bouton ou encodeur passe directement
 
 ## L'écran
 
-- **En haut** : le numéro du son (F01 à F11 pour l'usine, U01 à U16 pour les tiens), son nom, une étoile quand tu
+- **En haut** : le numéro du son (F01 à F14 pour l'usine, U01 à U64 pour les tiens), son nom, une étoile quand tu
   l'as modifié, le nombre de voix qui jouent, et le tempo quand l'arpégiateur ou le séquenceur tourne.
 - **Les onglets** : PERF, OSC, FILT, ENV, LFO, VOICE, FX, ARP. L'onglet actif est souligné.
 - **La ligne active** : son titre, sa position (« 2/5 ») et ses quatre réglages, tenus par K1 à K4.
@@ -28,13 +28,13 @@ de trois secondes. N'importe quelle touche, bouton ou encodeur passe directement
 | K1 à K4 | les quatre réglages de la ligne ; tourner vite va plus loin |
 | SELECT | la ligne de la page |
 | ALGORITHM | la forme d'onde du DDS 1, depuis n'importe quelle page |
-| PRESET | le son : F01 à F11, puis U01 à U16 |
-| SAVE | enregistrer : PRESET choisit l'emplacement U01 à U16, SAVE à nouveau écrit ; un bouton de page annule |
+| PRESET | le son : F01 à F14, puis U01 à U64 |
+| SAVE | enregistrer : PRESET choisit l'emplacement U01 à U64, SAVE à nouveau écrit ; un bouton de page annule |
 | ARP | l'arpégiateur en marche ou arrêté, et sa page |
 | SEQ | la page du séquenceur ; à nouveau sur cette page : l'enregistrement pas à pas |
 | PLAY | le séquenceur joue ou s'arrête ; tenu une seconde : HOLD (les notes, ou l'arpège, restent) |
 | OCT− / OCT+ | l'octave du clavier (de −2 à +2) |
-| REC tenu une seconde | Bluetooth MIDI en marche ou arrêté |
+| REC | sur une ligne CHORD : apprendre ton accord ; tenu une seconde : Bluetooth MIDI en marche ou arrêté |
 | MASTER | le volume |
 
 Le clavier est sensible à la vélocité ; appuyer plus fort sur une touche tenue ajoute du vibrato.
@@ -43,16 +43,27 @@ Le clavier est sensible à la vélocité ; appuyer plus fort sur une touche tenu
 
 | Page | Lignes |
 | --- | --- |
-| PERF | PERFORM (cutoff, résonance, enveloppe du filtre, désaccord Super) ; SPACE (désaccord binaural, dérive, chorus, mix du délai) ; SHAPE (attaque et relâchement du VCA, vitesse et profondeur du LFO 1 vers le filtre) |
+| PERF | PERFORM (cutoff, résonance, enveloppe du filtre, désaccord Super) ; SPACE (désaccord binaural, dérive, chorus, mix du délai) ; SHAPE (attaque et relâchement du VCA, vitesse et profondeur du LFO 1 vers le filtre) ; CHORD (accord, strum, binaural) |
 | OSC | DDS 1 ; SUPER / RING ; DDS 2 ; DDS 2 MOD (largeur d'impulsion, sync, niveau, modulation croisée) ; PITCH ENV |
 | FILT | HPF / LADDER ; TRACKING (suivi de clavier, saturation, vélocité) |
 | ENV | ENV 1 - VCF ; ENV 2 - VCA ; VELOCITY |
 | LFO | LFO 1 ; LFO 1 MORE (délai, fondu, PW, synchro clavier) ; LFO 2 ; LFO 2 MORE |
 | VOICE | BINAURAL (marche, désaccord, décalage de filtre, phase du LFO entre les oreilles) ; VOICING (mode, désaccord d'unisson, glide, dérive) ; SYSTEM (amplitude du pitch bend, thème DARK / LIGHT, processeur 360 / 396 MHz) |
 | FX | DRIVE / CHORUS (avec le volume du son) ; DELAY (temps jusqu'à 600 ms, réinjection, tonalité, ping-pong) |
-| ARP | ARPEGGIATOR (marche, mode, division, octaves) ; GATE / CLOCK (durée des notes, tempo, synchro) ; SEQUENCER (longueur, division, durée, swing) |
+| ARP | ARPEGGIATOR (marche, mode, division, octaves) ; GATE / CLOCK (durée des notes, tempo, synchro) ; SEQUENCER (longueur, division, durée, swing) ; CHORD |
 
-![La page OSC, ligne SUPER / RING](img/screen-osc.png "OSC") ![Le séquenceur](img/screen-voice.png "SEQ")
+![La ligne CHORD de RBATTY](img/screen-osc.png "CHORD") ![Le séquenceur](img/screen-voice.png "SEQ")
+
+## Accords
+
+Chaque son a son accord (ligne CHORD de PERF ou d'ARP) : une touche le joue, transposé. Voicings 5TH, OCT+5, SUS2,
+SUS4, MAJ, MIN, MAJ7, MIN7, MIN9, ADD9 et VANGELIS, un voicing ouvert sur deux octaves (fondamentale, quinte,
+neuvième, dixième, douzième) ; STRUM décale les notes de 0 à 100 ms. Ton propre accord : REC sur la ligne CHORD, joue
+l'accord (jusqu'à six notes), relâche ; il est gardé à partir de sa note la plus grave, sous le nom USER. SAVE le
+garde avec le son. L'arpégiateur arpège l'accord ; un pas d'une seule note du séquenceur le joue.
+
+Le binaural reste actif (BINAURAL sur la même ligne, à couper toi-même) : 6 voix, donc un accord de cinq notes à la
+fois ; le relâchement du précédent cède sa place. Sans binaural, 12 voix : les accords se chevauchent.
 
 ## Arpégiateur
 

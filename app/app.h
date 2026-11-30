@@ -15,9 +15,9 @@ int app_cpu_396(void);
 int seb_ble_off(void);
 
 /* the store: the settings (with the sound being edited), the panel calibration and Bluetooth (the platform's), the
- * 16 user presets */
-enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_BLE, OBJ_USER, OBJ_NOBJ };
-#define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u, 0xD8000u}
+ * 64 user presets in four banks */
+enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_BLE, OBJ_USER, OBJ_USER2, OBJ_USER3, OBJ_USER4, OBJ_NOBJ };
+#define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u, 0xD8000u, 0xD0000u, 0xD2000u, 0xD4000u}
 
 /* the contract: the platform calls these */
 void app_init(void);

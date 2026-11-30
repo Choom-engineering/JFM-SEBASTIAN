@@ -11,6 +11,39 @@ typedef struct {
 
 static const pv_t INIT[] = {END};
 
+/* RBATTY: a wide, slow pad in the manner of the 80s film scores: two detuned layers, a brassy filter swell, vibrato
+ * that comes in late, binaural width, chorus I+II and a long ping-pong; its chord is the open VANGELIS voicing */
+static const pv_t RBATTY[] = {
+    {P_DDS1_WAVE, 2}, {P_DDS1_SUPER, 1}, {P_DDS1_SDET, 0.3f}, {P_DDS1_SMIX, 0.55f}, {P_DDS1_LVL, 0.8f},
+    {P_DDS2_SHAPE, 1}, {P_DDS2_PW, 0.42f}, {P_DDS2_LVL, 0.3f}, {P_DDS2_FINE, 6},
+    {P_CUTOFF, 900}, {P_RES, 0.2f}, {P_ENVAMT, 0.5f}, {P_KEYTRK, 0.5f}, {P_SAT, 0.3f}, {P_VCFVEL, 0.5f},
+    {P_E1A, 1.2f}, {P_E1D, 3.0f}, {P_E1S, 0.45f}, {P_E1R, 3.0f},
+    {P_E2A, 0.8f}, {P_E2D, 1.5f}, {P_E2S, 0.9f}, {P_E2R, 3.5f}, {P_VCAVEL, 0.4f},
+    {P_L1RATE, 5.2f}, {P_L1PITCH, 0.08f}, {P_L1FILT, 0.05f}, {P_L1DELAY, 0.6f}, {P_L1FADE, 1.2f},
+    {P_BIN, 1}, {P_BINDET, 0.35f}, {P_BINFILT, 0.3f}, {P_BINLFO, 0.5f}, {P_DRIFT, 0.4f}, {P_BEND, 2},
+    {P_DRIVE, 0.1f}, {P_CHORUS, 3}, {P_DTIME, 480}, {P_DFB, 0.5f}, {P_DTONE, 3000}, {P_DPP, 1}, {P_DMIX, 0.28f},
+    {P_MASTER, -6}, END};
+
+/* BRASS 80: the swelling saw brass of the same scores, mono-timbral and played as chords */
+static const pv_t BRASS[] = {
+    {P_DDS1_WAVE, 2}, {P_DDS1_SUPER, 1}, {P_DDS1_SDET, 0.2f}, {P_DDS1_SMIX, 0.4f},
+    {P_DDS2_SHAPE, 0}, {P_DDS2_LVL, 0.5f}, {P_DDS2_FINE, -8},
+    {P_CUTOFF, 500}, {P_RES, 0.12f}, {P_ENVAMT, 0.75f}, {P_KEYTRK, 0.6f}, {P_SAT, 0.45f}, {P_VCFVEL, 0.7f},
+    {P_E1A, 0.25f}, {P_E1D, 1.2f}, {P_E1S, 0.4f}, {P_E1R, 0.6f},
+    {P_E2A, 0.08f}, {P_E2D, 0.8f}, {P_E2S, 0.85f}, {P_E2R, 0.6f}, {P_VCAVEL, 0.6f},
+    {P_L1RATE, 5.5f}, {P_L1PITCH, 0.1f}, {P_L1DELAY, 0.4f}, {P_L1FADE, 0.8f},
+    {P_BIN, 1}, {P_BINDET, 0.25f}, {P_BINFILT, 0.15f}, {P_DRIFT, 0.35f},
+    {P_DRIVE, 0.2f}, {P_CHORUS, 1}, {P_DTIME, 360}, {P_DFB, 0.3f}, {P_DMIX, 0.15f}, END};
+
+/* RAINFALL: glass plucks in open fifths, struck and left to ring in the delay */
+static const pv_t RAIN[] = {
+    {P_DDS1_WAVE, 15}, {P_DDS1_MORPH, 0.2f}, {P_DDS2_SHAPE, 2}, {P_DDS2_OCT, 1}, {P_DDS2_LVL, 0.35f},
+    {P_CUTOFF, 4500}, {P_RES, 0.15f}, {P_ENVAMT, 0.4f}, {P_KEYTRK, 0.8f}, {P_VCFVEL, 0.6f},
+    {P_E1A, 0.001f}, {P_E1D, 0.9f}, {P_E1S, 0.1f}, {P_E1R, 1.5f},
+    {P_E2A, 0.001f}, {P_E2D, 1.8f}, {P_E2S, 0.0f}, {P_E2R, 2.0f}, {P_VCAVEL, 0.8f},
+    {P_BIN, 1}, {P_BINDET, 0.5f}, {P_BINFILT, 0.35f}, {P_DRIFT, 0.3f},
+    {P_CHORUS, 1}, {P_DTIME, 540}, {P_DFB, 0.6f}, {P_DTONE, 2500}, {P_DPP, 1}, {P_DMIX, 0.4f}, END};
+
 static const pv_t PAD[] = {
     {P_DDS1_WAVE, 2}, {P_DDS1_SUPER, 1}, {P_DDS1_SDET, 0.45f}, {P_DDS1_SMIX, 0.8f},
     {P_DDS2_SHAPE, 0}, {P_DDS2_LVL, 0.25f}, {P_DDS2_FINE, 7}, {P_DDS2_OCT, -1},
@@ -101,15 +134,43 @@ static const pv_t BRADBURY[] = {   /* the plugin preset "Bradbury" (Bradbury.seb
 static const struct {
     const char *name;
     const pv_t *v;
+    uint8_t chord, strum;
 } FACTORY[SEB_FACTORY_COUNT] = {
-    {"INIT", INIT}, {"BINAURAL PAD", PAD}, {"SUPER LEAD", LEAD}, {"LADDER BASS", BASS},
-    {"VOWEL KEYS", VOWEL}, {"SYNC SCREAM", SYNC}, {"GLASS BELLS", BELLS}, {"X-MOD METAL", METAL},
-    {"ORGAN BARS", ORGAN}, {"DRIFT SEQ", DRIFTSEQ}, {"BRADBURY", BRADBURY},
+    {"RBATTY", RBATTY, CH_VANGELIS, 14}, {"INIT", INIT, CH_OFF, 0}, {"BINAURAL PAD", PAD, CH_OFF, 0},
+    {"SUPER LEAD", LEAD, CH_OFF, 0}, {"LADDER BASS", BASS, CH_OFF, 0}, {"VOWEL KEYS", VOWEL, CH_OFF, 0},
+    {"SYNC SCREAM", SYNC, CH_OFF, 0}, {"GLASS BELLS", BELLS, CH_OFF, 0}, {"X-MOD METAL", METAL, CH_OFF, 0},
+    {"ORGAN BARS", ORGAN, CH_OFF, 0}, {"DRIFT SEQ", DRIFTSEQ, CH_OFF, 0}, {"BRADBURY", BRADBURY, CH_OFF, 0},
+    {"BRASS 80", BRASS, CH_SUS4, 6}, {"RAINFALL", RAIN, CH_OCT5, 25},
 };
+
+const char *const SEB_CHORD_NAMES[CH_COUNT] = {"OFF", "5TH", "OCT+5", "SUS2", "SUS4", "MAJ", "MIN", "MAJ7", "MIN7",
+                                               "MIN9", "ADD9", "VANGELIS", "USER"};
+/* the voicings, from the root, in semitones; VANGELIS is open: root, fifth, ninth, tenth, twelfth */
+static const int8_t VOICINGS[CH_COUNT][SEB_CHORD_MAX + 1] = {
+    {1, 0}, {2, 0, 7}, {3, 0, 7, 12}, {3, 0, 2, 7}, {3, 0, 5, 7}, {3, 0, 4, 7}, {3, 0, 3, 7}, {4, 0, 4, 7, 11},
+    {4, 0, 3, 7, 10}, {5, 0, 3, 7, 10, 14}, {4, 0, 4, 7, 14}, {5, 0, 7, 14, 16, 19}, {1, 0},
+};
+
+int seb_chord_notes(const seb_chord_t *c, int root, int *out)
+{
+    int i, n = 0, t = c ? c->type : CH_OFF;
+    if (t == CH_USER && c->n > 0) {
+        for (i = 0; i < c->n && i < SEB_CHORD_MAX; i++)
+            if (root + c->iv[i] >= 0 && root + c->iv[i] <= 127)
+                out[n++] = root + c->iv[i];
+        return n;
+    }
+    if (t < 0 || t >= CH_COUNT || t == CH_USER)
+        t = CH_OFF;
+    for (i = 0; i < VOICINGS[t][0]; i++)
+        if (root + VOICINGS[t][1 + i] <= 127)
+            out[n++] = root + VOICINGS[t][1 + i];
+    return n;
+}
 
 const char *seb_factory_name(int i) { return i >= 0 && i < SEB_FACTORY_COUNT ? FACTORY[i].name : ""; }
 
-void seb_factory_load(int i)
+void seb_factory_load(int i, seb_chord_t *chord)
 {
     const pv_t *pv;
     if (i < 0 || i >= SEB_FACTORY_COUNT)
@@ -117,6 +178,15 @@ void seb_factory_load(int i)
     seb_set_all_defaults();
     for (pv = FACTORY[i].v; pv->p != 255; pv++)
         seb_set(pv->p, pv->v);
+    if (chord) {
+        uint8_t k;
+        chord->type = FACTORY[i].chord;
+        chord->strum = FACTORY[i].strum;
+        chord->n = 0;
+        chord->rsv = 0;
+        for (k = 0; k < 8; k++)
+            chord->iv[k] = 0;
+    }
 }
 
 void seb_preset_pack(seb_preset_t *pr)

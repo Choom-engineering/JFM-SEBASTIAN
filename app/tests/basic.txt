@@ -9,21 +9,67 @@ wait 900
 shot intro_3.png
 wait 1200
 expect intro 0
-expect program 1
+expect program 0
+expect chord 11
 shot boot.png
-wav pad.wav
+# RBATTY: one key, the VANGELIS chord, strummed: five voices
+wav rbatty.wav
+key 7 down 100
+wait 120
+expect voices 5
+shot playing.png
+wait 2500
+key 7 up
+key 12 down 90
+wait 2500
+key 12 up
+wait 9000
+expect voices 0
+wavstop
+# the chord's row, then a chord learnt: REC, a triad, released
+tap HOME
+tap HOME
+tap HOME
+wait 40
+expect row 3
+shot chord_row.png
+tap REC
+wait 40
+expect learning 1
+key 0 down 100
+key 3 down 100
+key 7 down 100
+key 10 down 100
+wait 60
+key 0 up
+key 3 up
+key 7 up
+key 10 up
+wait 60
+expect learning 0
+expect chord 12
+expect chord_n 4
+wait 60
+shot chord_user.png
+tapkey 5
+wait 3000
+turn K1 -12
+wait 40
+expect chord 0
+turn PRESET 2
+wait 40
+expect program 2
 key 7 down 100
 key 11 down 100
 key 14 down 100
 wait 1500
 expect voices 3
-shot playing.png
 key 7 up
 key 11 up
 key 14 up
 wait 7000
 expect voices 0
-wavstop
+tap HOME
 # the pages and the knobs
 tap EDIT
 wait 40
@@ -52,10 +98,10 @@ turn ALGO 3
 wait 40
 expect wave 5
 shot perform.png
-# presets: Bradbury, the user's, is F11; save it into U01 and start again with it
+# presets: Bradbury, the user's, is F12; save it into U01 and start again with it
 turn PRESET 9
 wait 40
-expect program 10
+expect program 11
 shot bradbury.png
 tap SAVE
 wait 40
@@ -63,12 +109,12 @@ shot saving.png
 tap SAVE
 wait 60
 expect user0 1
-expect program 11
+expect program 14
 reboot
 wait 3200
-expect program 11
+expect program 14
 # the arpeggiator: ARP, a chord, its notes one by one at 120 BPM
-turn PRESET -9
+turn PRESET -12
 wait 40
 expect program 2
 tap ARP

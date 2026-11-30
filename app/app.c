@@ -8,9 +8,11 @@
  *   ARP            the arpeggiator on / off, and its page;   SEQ  the sequencer's page, again: step recording
  *   PLAY           the sequence plays / stops; held a second: HOLD (notes, or the arpeggio, latched)
  *   K1..K4         the four settings of the row shown;  SELECT  the row
- *   ALGORITHM      DDS 1's wave, on any page;           PRESET  the sound (F01..F11 factory, U01..U16 yours)
+ *   ALGORITHM      DDS 1's wave, on any page;           PRESET  the sound (F01..F14 factory, U01..U64 yours)
  *   SAVE           save: PRESET picks the user slot, SAVE again writes it, any page button cancels
  *   OCT- / OCT+    the keys' octave;  REC held 1 s  Bluetooth MIDI on / off;  MASTER  volume
+ * Chords (PERF or ARP, row CHORD): each key plays the sound's chord, its notes strummed; REC there learns your own
+ * (play it, release: kept from its lowest note, as USER). Each sound keeps its chord.
  * Step recording (SEQ twice): play a note or a chord, release, it is the next step; PLAY puts a rest; SEQ ends it.
  * While a sequence plays, a key transposes it. MIDI in (USB, TRS, Bluetooth, any channel): notes, bend, mod wheel,
  * sustain, all notes off, and the clock with start / stop (SYNC AUTO or MIDI). The keys go out over USB and BLE. */
@@ -21,7 +23,7 @@
 
 /* ----------------------------------------------------------------------------------- the app's own settings */
 enum { G_ARP_ON, G_ARP_MODE, G_ARP_RATE, G_ARP_OCT, G_ARP_GATE, G_TEMPO, G_SYNC, G_SEQ_LEN, G_SEQ_RATE, G_SEQ_GATE,
-       G_SWING, G_THEME, G_TURBO, G_COUNT };
+       G_SWING, G_THEME, G_TURBO, G_CHORD, G_STRUM, G_COUNT };   /* CHORD, STRUM: the sound's (cur_chord) */
 #define GP(g) (64 + (g))                        /* a row's slot: engine parameters below 64, these above */
 
 static const char *const ARP_MODES[] = {"UP", "DOWN", "UP-DN", "RANDOM", "ORDER"};
@@ -46,11 +48,16 @@ static const seb_param_t GDEFS[G_COUNT] = {
     {"swing", "SWING", PT_FLOAT, U_PCT, 50, 75, 50, 1, 0},
     {"theme", "THEME", PT_CHOICE, U_NONE, 0, 1, 0, 1, THEMES},
     {"turbo", "CPU", PT_CHOICE, U_NONE, 0, 1, 0, 1, TURBOS},
+    {"chord", "CHORD", PT_CHOICE, U_NONE, 0, CH_COUNT - 1, 0, 1, SEB_CHORD_NAMES},
+    {"strum", "STRUM", PT_FLOAT, U_MS, 0, 100, 0, 1, 0},
 };
+static seb_chord_t cur_chord;                   /* the sound's chord, saved with it */
 
 /* ---------------------------------------------------------------------------------------------- settings */
-#define SET_MAGIC 0x53454232u                   /* "SEB2" */
-#define SET_MAGIC_V1 0x53454231u                /* 0.1's settings: read once, then saved as SEB2 */
+#define SET_MAGIC 0x53454233u                   /* "SEB3" */
+#define SET_MAGIC_V2 0x53454232u                /* 0.2's and 0.1's settings: read once, then saved as SEB3 */
+#define SET_MAGIC_V1 0x53454231u
+#define G_COUNT_V2 13
 #define NSTEPS 16
 typedef struct {
     uint8_t note[4];                            /* 0: none */
@@ -63,7 +70,16 @@ typedef struct {
     float g[G_COUNT];
     seq_step_t steps[NSTEPS];
     seb_preset_t sound;                         /* the sound as it was saved */
+    seb_chord_t chord;                          /* and its chord */
 } settings_t;
+typedef struct {                                /* 0.2 */
+    uint32_t magic;
+    int8_t octave;
+    uint8_t ble_off, program, turbo;
+    float g[G_COUNT_V2];
+    seq_step_t steps[NSTEPS];
+    seb_preset_t sound;
+} settings_v2_t;
 typedef struct {
     uint32_t magic;
     int8_t octave;
@@ -73,9 +89,14 @@ typedef struct {
 static settings_t set;
 
 typedef struct {
-    seb_preset_t slot[SEB_USER_COUNT];
-} user_bank_t;                                  /* 2112 bytes: one store object */
-static user_bank_t bank;
+    seb_preset_t slot[SEB_BANK_SIZE];
+    seb_chord_t chord[SEB_BANK_SIZE];           /* (0.2's banks end before these: their chords are off) */
+} user_bank_t;                                  /* 2304 bytes: one store object per bank of 16 */
+#define NBANKS (SEB_USER_COUNT / SEB_BANK_SIZE)
+static user_bank_t banks[NBANKS];
+static const uint8_t BANK_OBJ[NBANKS] = {OBJ_USER, OBJ_USER2, OBJ_USER3, OBJ_USER4};
+#define USER_SLOT(i) (banks[(i) / SEB_BANK_SIZE].slot[(i) % SEB_BANK_SIZE])
+#define USER_CHORD(i) (banks[(i) / SEB_BANK_SIZE].chord[(i) % SEB_BANK_SIZE])
 
 #define NPROG (SEB_FACTORY_COUNT + SEB_USER_COUNT)
 
@@ -120,7 +141,7 @@ static uint16_t mix565(uint16_t a, uint16_t b, float t)   /* a .. b */
 /* ------------------------------------------------------------------------------- events: panel -> render */
 /* the keys and buttons are read in the main loop, the engine, the arpeggiator and the sequencer run in the audio
  * interrupt: a one-way ring between them */
-enum { SEV_ON = 1, SEV_OFF, SEV_ALL_OFF, SEV_HOLD, SEV_PLAY, SEV_REC, SEV_ARP };
+enum { SEV_ON = 1, SEV_OFF, SEV_ALL_OFF, SEV_HOLD, SEV_PLAY, SEV_REC, SEV_ARP, SEV_LEARN };
 static volatile uint32_t ev_ring[64];
 static volatile uint32_t ev_w, ev_r;
 static void ev_push(uint32_t type, uint32_t a, uint32_t b)
@@ -144,11 +165,36 @@ static int arp_idx, arp_dir = 1, arp_note = -1;
 static uint32_t arp_tick, seq_tick;
 static int32_t arp_off_in = -1, seq_off_in = -1, seq_on_in = -1;
 static int seq_pos, seq_transpose;
-static int8_t seq_sounding[4];
+static int8_t seq_sounding[SEB_CHORD_MAX];
 static int seq_nsounding;
 static int pending_step = -1;
 static uint8_t rec_chord[4], rec_n, rec_vel;
 static float tick_phase;                        /* samples until the next internal tick */
+
+/* chords: a key's notes (so its release finds them), the strummed ones still to come, and the chord being learnt */
+typedef struct {
+    int8_t root, n;
+    int8_t note[SEB_CHORD_MAX];
+} chord_held_t;
+static chord_held_t held_ch[12];
+typedef struct {
+    int8_t note, root;
+    uint8_t vel;
+    int32_t in;                                 /* samples to go */
+} strum_t;
+static strum_t strums[24];
+static int nstrums;
+static volatile uint8_t learning;
+static uint8_t learn_notes[SEB_CHORD_MAX], learn_n;
+static int32_t strum_next(void)                 /* the nearest strummed note to come, -1: none */
+{
+    int i;
+    int32_t m = -1;
+    for (i = 0; i < nstrums; i++)
+        if (m < 0 || strums[i].in < m)
+            m = strums[i].in;
+    return m;
+}
 static uint32_t ext_pending, ext_seen_at, sample_now;
 static float ext_spt;                           /* samples per MIDI clock tick, measured */
 static uint32_t ext_last_at;
@@ -201,13 +247,20 @@ static void seq_play_step(int st)
     const seq_step_t *s = &set.steps[st];
     int i;
     seq_release();
-    for (i = 0; i < s->n && i < 4; i++) {
-        int note = s->note[i] + seq_transpose;
-        if (note < 0 || note > 127)
-            continue;
-        seb_note_on(note, (float)s->vel / 127.0f);
-        seq_sounding[seq_nsounding++] = (int8_t)note;
-    }
+    if (s->n == 1 && cur_chord.type != CH_OFF) {   /* one note: the sound's chord on it */
+        int notes[SEB_CHORD_MAX], n = seb_chord_notes(&cur_chord, s->note[0] + seq_transpose, notes);
+        for (i = 0; i < n && seq_nsounding < SEB_CHORD_MAX; i++) {
+            seb_note_on(notes[i], (float)s->vel / 127.0f);
+            seq_sounding[seq_nsounding++] = (int8_t)notes[i];
+        }
+    } else
+        for (i = 0; i < s->n && i < 4; i++) {
+            int note = s->note[i] + seq_transpose;
+            if (note < 0 || note > 127)
+                continue;
+            seb_note_on(note, (float)s->vel / 127.0f);
+            seq_sounding[seq_nsounding++] = (int8_t)note;
+        }
     if (seq_nsounding)
         seq_off_in = (int32_t)(spt_now() * (float)RATE_TICKS[(int)set.g[G_SEQ_RATE]] * set.g[G_SEQ_GATE] * 0.01f);
 }
@@ -339,6 +392,59 @@ static void pool_remove(int note)
         arp_release();
 }
 
+static void chord_on(int root, int vel)       /* a key: its chord, the first note now, the others strummed */
+{
+    int notes[SEB_CHORD_MAX], n = seb_chord_notes(&cur_chord, root, notes), i, slot = -1;
+    int32_t gap = (int32_t)((float)cur_chord.strum * 0.001f * SEB_SR);
+    for (i = 0; i < 12; i++)
+        if (held_ch[i].n == 0 && slot < 0)
+            slot = i;
+    if (slot < 0)
+        slot = 0, seb_note_off(held_ch[0].root);
+    held_ch[slot].root = (int8_t)root;
+    held_ch[slot].n = (int8_t)n;
+    for (i = 0; i < n; i++) {
+        held_ch[slot].note[i] = (int8_t)notes[i];
+        if (i == 0 || gap == 0 || nstrums >= 24) {
+            seb_note_on(notes[i], (float)vel / 127.0f);
+        } else {
+            strums[nstrums].note = (int8_t)notes[i];
+            strums[nstrums].root = (int8_t)root;
+            strums[nstrums].vel = (uint8_t)vel;
+            strums[nstrums].in = gap * i;
+            nstrums++;
+        }
+    }
+}
+static void chord_off(int root)
+{
+    int i, j;
+    for (i = 0; i < nstrums; i++)               /* not strummed yet: never */
+        if (strums[i].root == root)
+            strums[i--] = strums[--nstrums];
+    for (i = 0; i < 12; i++)
+        if (held_ch[i].n && held_ch[i].root == root) {
+            for (j = 0; j < held_ch[i].n; j++)
+                seb_note_off(held_ch[i].note[j]);
+            held_ch[i].n = 0;
+        }
+}
+static void strums_due(void)
+{
+    int i;
+    for (i = 0; i < nstrums; i++)
+        if (strums[i].in <= 0) {
+            seb_note_on(strums[i].note, (float)strums[i].vel / 127.0f);
+            strums[i--] = strums[--nstrums];
+        }
+}
+static void strums_count(uint32_t k)
+{
+    int i;
+    for (i = 0; i < nstrums; i++)
+        strums[i].in -= (int32_t)k;
+}
+
 /* a note from the keys or MIDI in: played, or the arpeggio's, the sequence's transpose, or a step being recorded */
 static void note_in(int note, int vel)
 {
@@ -346,6 +452,38 @@ static void note_in(int note, int vel)
         keys_down++;
     else if (keys_down > 0)
         keys_down--;
+    if (learning) {                             /* learning a chord: play it, release; kept from its lowest note */
+        if (vel) {
+            int i;
+            seb_note_on(note, (float)vel / 127.0f);
+            for (i = 0; i < learn_n; i++)
+                if (learn_notes[i] == note)
+                    break;
+            if (i == learn_n && learn_n < SEB_CHORD_MAX)
+                learn_notes[learn_n++] = (uint8_t)note;
+        } else {
+            seb_note_off(note);
+            if (keys_down == 0 && learn_n) {
+                int i, j, lo = 127;
+                for (i = 0; i < learn_n; i++)
+                    if (learn_notes[i] < lo)
+                        lo = learn_notes[i];
+                for (i = 1; i < learn_n; i++)   /* in order, low to high */
+                    for (j = i; j > 0 && learn_notes[j - 1] > learn_notes[j]; j--) {
+                        uint8_t t = learn_notes[j];
+                        learn_notes[j] = learn_notes[j - 1];
+                        learn_notes[j - 1] = t;
+                    }
+                for (i = 0; i < 8; i++)
+                    cur_chord.iv[i] = (int8_t)(i < learn_n ? learn_notes[i] - lo : 0);
+                cur_chord.n = learn_n;
+                cur_chord.type = CH_USER;
+                learn_n = 0;
+                learning = 0;
+            }
+        }
+        return;
+    }
     if (seq_rec) {
         if (vel) {
             int i;
@@ -380,14 +518,20 @@ static void note_in(int note, int vel)
                 npool = 0;
                 arp_release();
             }
-            pool_add(note, vel);
+            {                                   /* the chord's notes, arpeggiated */
+                int notes[SEB_CHORD_MAX], n = seb_chord_notes(&cur_chord, note, notes), i;
+                for (i = 0; i < n; i++)
+                    pool_add(notes[i], vel);
+            }
         } else if (!hold_on) {
-            pool_remove(note);
+            int notes[SEB_CHORD_MAX], n = seb_chord_notes(&cur_chord, note, notes), i;
+            for (i = 0; i < n; i++)
+                pool_remove(notes[i]);
         }
     } else if (vel) {
-        seb_note_on(note, (float)vel / 127.0f);
+        chord_on(note, vel);
     } else {
-        seb_note_off(note);
+        chord_off(note);
     }
 }
 
@@ -400,6 +544,13 @@ static void all_off(int hard)
     arp_off_in = -1;
     seq_nsounding = 0;
     seq_off_in = -1;
+    nstrums = 0;
+    {
+        int i;
+        for (i = 0; i < 12; i++)
+            held_ch[i].n = 0;
+    }
+    learning = 0;
 }
 
 static volatile uint32_t midi_count;
@@ -486,6 +637,11 @@ static void event(uint32_t e)
             seq_rec = 0;
         }
         break;
+    case SEV_LEARN:
+        learning = (uint8_t)a;
+        learn_n = 0;
+        keys_down = 0;
+        break;
     case SEV_ARP:
         arp_on = (uint8_t)a;
         if (!a) {
@@ -562,6 +718,12 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         if (arp_off_in > 0 && (uint32_t)arp_off_in < k) k = (uint32_t)arp_off_in;
         if (seq_off_in > 0 && (uint32_t)seq_off_in < k) k = (uint32_t)seq_off_in;
         if (seq_on_in > 0 && (uint32_t)seq_on_in < k) k = (uint32_t)seq_on_in;
+        strums_due();
+        {
+            int32_t sn = strum_next();
+            if (sn > 0 && (uint32_t)sn < k)
+                k = (uint32_t)sn;
+        }
         if (k == 0)
             k = 1;
         seb_render(seb_out_l + pos, seb_out_r + pos, k, plat_cpu2_on() ? cpu2_run : 0, plat_cpu2_on() ? cpu2_wait : 0);
@@ -569,11 +731,13 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         count_down(&arp_off_in, k);
         count_down(&seq_off_in, k);
         count_down(&seq_on_in, k);
+        strums_count(k);
         if (!ext && clocked)
             tick_phase -= (float)k;
         clocked = seq_playing || (arp_on && npool > 0);
     }
     due();
+    strums_due();
     sample_now += n;
     dg = (gain - gain_now) / (float)n;          /* MASTER: a ramp across the block, no step */
     for (i = 0; i < n; i++) {
@@ -602,10 +766,11 @@ typedef struct {
 } page_t;
 
 static const page_t PAGES[] = {
-    {"PERF", B_HOME, 3,
+    {"PERF", B_HOME, 4,
      {{"PERFORM", {P_CUTOFF, P_RES, P_ENVAMT, P_DDS1_SDET}},
       {"SPACE", {P_BINDET, P_DRIFT, P_CHORUS, P_DMIX}},
-      {"SHAPE", {P_E2A, P_E2R, P_L1RATE, P_L1FILT}}}},
+      {"SHAPE", {P_E2A, P_E2R, P_L1RATE, P_L1FILT}},
+      {"CHORD", {GP(G_CHORD), GP(G_STRUM), P_BIN, -1}}}},
     {"OSC", B_SEL, 5,
      {{"DDS 1", {P_DDS1_WAVE, P_DDS1_MORPH, P_DDS1_OCT, P_DDS1_LVL}},
       {"SUPER / RING", {P_DDS1_SUPER, P_DDS1_SDET, P_DDS1_SMIX, P_RING}},
@@ -631,17 +796,26 @@ static const page_t PAGES[] = {
     {"FX", B_FX, 2,
      {{"DRIVE / CHORUS", {P_DRIVE, P_CHORUS, P_DMIX, P_MASTER}},
       {"DELAY", {P_DTIME, P_DFB, P_DTONE, P_DPP}}}},
-    {"ARP", B_ARP, 3,
+    {"ARP", B_ARP, 4,
      {{"ARPEGGIATOR", {GP(G_ARP_ON), GP(G_ARP_MODE), GP(G_ARP_RATE), GP(G_ARP_OCT)}},
       {"GATE / CLOCK", {GP(G_ARP_GATE), GP(G_TEMPO), GP(G_SYNC), -1}},
-      {"SEQUENCER", {GP(G_SEQ_LEN), GP(G_SEQ_RATE), GP(G_SEQ_GATE), GP(G_SWING)}}}},
+      {"SEQUENCER", {GP(G_SEQ_LEN), GP(G_SEQ_RATE), GP(G_SEQ_GATE), GP(G_SWING)}},
+      {"CHORD", {GP(G_CHORD), GP(G_STRUM), P_BIN, -1}}}},
 };
 #define NPAGES ((int)(sizeof PAGES / sizeof PAGES[0]))
 #define PG_ARP 7
 #define ROW_SEQ 2
 
 static const seb_param_t *pdef(int p) { return p >= 64 ? &GDEFS[p - 64] : &SEB_PARAMS[p]; }
-static float pget(int p) { return p >= 64 ? set.g[p - 64] : seb_get(p); }
+static float pget(int p)
+{
+    if (p == GP(G_CHORD))
+        return (float)cur_chord.type;
+    if (p == GP(G_STRUM))
+        return (float)cur_chord.strum;
+    return p >= 64 ? set.g[p - 64] : seb_get(p);
+}
+
 
 /* -------------------------------------------------------------------------------------------------- the UI */
 static struct {
@@ -659,6 +833,8 @@ static struct {
     uint32_t intro_t0;
     uint8_t intro;
 } ui;
+
+static int on_chord_row(void) { return PAGES[ui.page].rows[ui.row[ui.page]].p[0] == GP(G_CHORD); }
 
 static void text_cat(char *d, const char *s)
 {
@@ -701,7 +877,7 @@ static void note_name(int note, char *b)
     int_text(note / 12 - 1, o);
     text_cat(b, o);
 }
-static int user_valid(int slot) { return bank.slot[slot].magic == SEB_PRESET_MAGIC; }
+static int user_valid(int slot) { return USER_SLOT(slot).magic == SEB_PRESET_MAGIC; }
 static void prog_name(int prog, char *b)
 {
     b[0] = 0;
@@ -744,10 +920,15 @@ static void load_program(int prog)
     char t[24];
     prog = (prog % NPROG + NPROG) % NPROG;
     ui.program = prog;
-    if (prog < SEB_FACTORY_COUNT)
-        seb_factory_load(prog);
-    else if (seb_preset_unpack(&bank.slot[prog - SEB_FACTORY_COUNT]) != 0)
-        seb_factory_load(0);
+    if (prog < SEB_FACTORY_COUNT) {
+        seb_factory_load(prog, &cur_chord);
+    } else if (seb_preset_unpack(&USER_SLOT(prog - SEB_FACTORY_COUNT)) == 0) {
+        cur_chord = USER_CHORD(prog - SEB_FACTORY_COUNT);
+        if (cur_chord.type >= CH_COUNT || cur_chord.n > SEB_CHORD_MAX || cur_chord.strum > 100u)
+            cur_chord.type = CH_OFF, cur_chord.n = 0, cur_chord.strum = 0;
+    } else {                                    /* an empty slot plays INIT */
+        seb_factory_load(1, &cur_chord);
+    }
     ui.edited = 0;
     prog_name(prog, t);
     ui.redraw = 1;
@@ -761,43 +942,74 @@ static void settings_defaults(void)
     set.magic = SET_MAGIC;
     set.octave = 0;
     set.ble_off = 0;
-    set.program = 1;
+    set.program = 0;                            /* RBATTY */
     set.turbo = 0;
     for (i = 0; i < G_COUNT; i++)
         set.g[i] = GDEFS[i].def;
     for (i = 0; i < NSTEPS; i++)
         set.steps[i].n = 0;
     set.sound.magic = 0;
+    set.chord.type = CH_OFF;
+}
+
+/* a program number of 0.1 / 0.2 (factory 0..10, then users) in this version's (RBATTY first, 14 factory) */
+static uint8_t old_program(int p, int old_factory)
+{
+    int np = p < old_factory ? p + 1 : SEB_FACTORY_COUNT + (p - old_factory);
+    return (uint8_t)(np < NPROG ? np : 0);
 }
 
 static void store_load(void)
 {
-    int i, n = plat_store_load(OBJ_SETTINGS, &set, sizeof set);
-    if (n == (int)sizeof set && set.magic == SET_MAGIC && set.octave >= -2 && set.octave <= 2 && set.ble_off <= 1u &&
-        set.program < NPROG) {
-        for (i = 0; i < G_COUNT; i++)           /* the app's settings within their ranges, whatever was saved */
-            set.g[i] = seb_def_clamp(&GDEFS[i], set.g[i]);
-        for (i = 0; i < NSTEPS; i++)
-            if (set.steps[i].n > 4u)
-                set.steps[i].n = 0;
-    } else {
+    static union {                              /* the settings as any version saved them */
+        settings_t v3;
+        settings_v2_t v2;
         settings_v1_t v1;
-        int was_v1 = plat_store_load(OBJ_SETTINGS, &v1, sizeof v1) == (int)sizeof v1 && v1.magic == SET_MAGIC_V1;
-        settings_defaults();
-        if (was_v1) {                           /* 0.1: the octave, Bluetooth, the sound; a user program moves up one
-                                                 * (a factory preset now comes before the user slots) */
-            set.octave = v1.octave >= -2 && v1.octave <= 2 ? v1.octave : 0;
-            set.ble_off = v1.ble_off & 1u;
-            set.program = (uint8_t)(v1.program >= 10 ? v1.program + 1 : v1.program);
-            if (set.program >= NPROG)
-                set.program = 1;
-            set.sound = v1.sound;
-        }
+    } u;
+    int i, n = plat_store_load(OBJ_SETTINGS, &u, sizeof u);
+    settings_defaults();
+    if (n == (int)sizeof u.v3 && u.v3.magic == SET_MAGIC) {
+        set = u.v3;
+    } else if (n == (int)sizeof u.v2 && u.v2.magic == SET_MAGIC_V2) {   /* 0.2 */
+        set.octave = u.v2.octave;
+        set.ble_off = u.v2.ble_off;
+        set.turbo = u.v2.turbo;
+        for (i = 0; i < G_COUNT_V2; i++)
+            set.g[i] = u.v2.g[i];
+        for (i = 0; i < NSTEPS; i++)
+            set.steps[i] = u.v2.steps[i];
+        set.program = old_program(u.v2.program, 11);
+        set.sound = u.v2.sound;
+    } else if (n == (int)sizeof u.v1 && u.v1.magic == SET_MAGIC_V1) {   /* 0.1 */
+        set.octave = u.v1.octave;
+        set.ble_off = u.v1.ble_off & 1u;
+        set.program = old_program(u.v1.program, 10);
+        set.sound = u.v1.sound;
     }
+    if (set.octave < -2 || set.octave > 2)
+        set.octave = 0;
+    set.ble_off &= 1u;
+    if (set.program >= NPROG)
+        set.program = 0;
+    for (i = 0; i < G_COUNT; i++)               /* within their ranges, whatever was saved */
+        set.g[i] = seb_def_clamp(&GDEFS[i], set.g[i]);
+    for (i = 0; i < NSTEPS; i++)
+        if (set.steps[i].n > 4u)
+            set.steps[i].n = 0;
+    if (set.chord.type >= CH_COUNT || set.chord.n > SEB_CHORD_MAX || set.chord.strum > 100u)
+        set.chord.type = CH_OFF, set.chord.n = 0, set.chord.strum = 0;
     set.g[G_ARP_ON] = 0.0f;                     /* the arpeggiator starts off */
-    if (plat_store_load(OBJ_USER, &bank, sizeof bank) != (int)sizeof bank)
-        for (i = 0; i < SEB_USER_COUNT; i++)
-            bank.slot[i].magic = 0;
+    for (i = 0; i < NBANKS; i++) {              /* the user banks; 0.2's first bank had no chords */
+        int k, got = plat_store_load(BANK_OBJ[i], &banks[i], sizeof banks[i]);
+        if (got != (int)sizeof banks[i])
+            for (k = 0; k < SEB_BANK_SIZE; k++) {
+                if (got != (int)(sizeof(seb_preset_t) * SEB_BANK_SIZE))
+                    banks[i].slot[k].magic = 0;
+                banks[i].chord[k].type = CH_OFF;
+                banks[i].chord[k].n = 0;
+                banks[i].chord[k].strum = 0;
+            }
+    }
 }
 
 static void settings_save(void)
@@ -810,8 +1022,9 @@ static void settings_save(void)
 static void save_to_slot(int slot)
 {
     char t[4];
-    seb_preset_pack(&bank.slot[slot]);
-    if (plat_store_save(OBJ_USER, &bank, sizeof bank) != 0) {
+    seb_preset_pack(&USER_SLOT(slot));
+    USER_CHORD(slot) = cur_chord;
+    if (plat_store_save(BANK_OBJ[slot / SEB_BANK_SIZE], &banks[slot / SEB_BANK_SIZE], sizeof(user_bank_t)) != 0) {
         app_say("SAVE", "FAILED");
         return;
     }
@@ -819,6 +1032,7 @@ static void save_to_slot(int slot)
     ui.edited = 0;
     set.program = (uint8_t)ui.program;
     seb_preset_pack(&set.sound);
+    set.chord = cur_chord;
     settings_save();                            /* the sequence, the arpeggiator's and clock's settings too */
     prog_code(ui.program, t);
     app_say("SAVED", t);
@@ -829,9 +1043,10 @@ void app_init(void)
     seb_init();
     store_load();
     T = set.g[G_THEME] > 0.5f ? &THEME_LIGHT : &THEME_DARK;
-    if (set.sound.magic == SEB_PRESET_MAGIC && seb_preset_unpack(&set.sound) == 0)
+    if (set.sound.magic == SEB_PRESET_MAGIC && seb_preset_unpack(&set.sound) == 0) {
         ui.program = set.program;
-    else
+        cur_chord = set.chord;
+    } else
         load_program(set.program);
     ui.edited = 0;
     ui.limit = SEB_NUM_VOICES;
@@ -843,6 +1058,18 @@ static void gset(int g, float v)
 {
     char t[16];
     v = seb_def_clamp(&GDEFS[g], v);
+    if (g == G_CHORD || g == G_STRUM) {        /* the sound's: an edit */
+        if (g == G_CHORD) {
+            if (v == CH_USER && cur_chord.n == 0) /* no user chord yet: REC learns one */
+                app_say("USER", "REC: LEARN");
+            cur_chord.type = (uint8_t)v;
+        } else {
+            cur_chord.strum = (uint8_t)v;
+        }
+        ui.edited = 1;
+        ui.redraw = 1;
+        return;
+    }
     if (v == set.g[g])
         return;
     set.g[g] = v;
@@ -868,6 +1095,12 @@ static void param_turn(int p, int32_t e)
     const seb_param_t *d = pdef(p);
     float v = pget(p), nv;
     int32_t a = e < 0 ? -e : e;
+    if (p == GP(G_CHORD) || p == GP(G_STRUM)) {
+        float lim = p == GP(G_STRUM) ? 100.0f : (float)(CH_COUNT - 1);
+        nv = v + (float)e * (p == GP(G_STRUM) ? (a >= 3 ? 4.0f : a == 2 ? 2.0f : 1.0f) : 1.0f);
+        gset(p - 64, nv < 0.0f ? 0.0f : nv > lim ? lim : nv);
+        return;
+    }
     float accel = a >= 3 ? 4.0f : a == 2 ? 2.0f : 1.0f;
     if (d->type == PT_BOOL)
         nv = e > 0 ? 1.0f : 0.0f;
@@ -977,7 +1210,7 @@ static void input(void)
             }
         } else if (k == B_PLAY) {
             ui.play_t = plat_ms();              /* on release: play / stop; held a moment: HOLD */
-        } else if (k == B_REC && FM1B_BLE) {
+        } else if (k == B_REC) {
             ui.rec_t = plat_ms();
         }
     }
@@ -997,9 +1230,9 @@ static void input(void)
             ui.redraw = 1;
         }
     }
-    if (FM1B_BLE && ui.rec_t) {
+    if (ui.rec_t) {
         if (btn >> B_REC & 1u) {
-            if (plat_ms() - ui.rec_t >= 1000u) {
+            if (FM1B_BLE && plat_ms() - ui.rec_t >= 1000u) {
                 ui.rec_t = 0;
                 set.ble_off = (uint8_t)!set.ble_off;
                 plat_ble_enable(!set.ble_off);
@@ -1007,6 +1240,12 @@ static void input(void)
             }
         } else {
             ui.rec_t = 0;
+            if (on_chord_row()) {               /* REC on a CHORD row: learn the next chord played */
+                int on = !learning;
+                ev_push(SEV_LEARN, (uint32_t)on, 0);
+                ui.edited |= on;
+                ui.redraw = 1;
+            }
         }
     }
 
@@ -1185,7 +1424,10 @@ static void draw_screen(void)
     /* the header */
     cv_rect(0, 0, 240, 36, T->hdr_bg);
     cv_rect(0, 35, 240, 1, T->hdr_line);
-    if (ui.saving) {
+    if (learning) {
+        cv_text(8, 3, &FONT_B, "PLAY A CHORD", T->hdr_name);
+        cv_text(8, 20, &FONT_XS, "RELEASE: IT IS THE USER CHORD  -  REC: CANCEL", T->hdr_dim);
+    } else if (ui.saving) {
         prog_code(SEB_FACTORY_COUNT + ui.save_slot, code);
         t[0] = 0;
         text_cat(t, "SAVE TO ");
@@ -1265,13 +1507,27 @@ static void draw_screen(void)
             choice_box(cx, 116, t);
         }
         seb_def_text(d, pget(p), t);
-        text_c(cx, 144, &FONT_S, t, T->strong);
+        if (text_w(&FONT_S, t) > 58)                /* a long name: the smaller face, inside its column */
+            text_c(cx, 147, &FONT_XS, t, T->strong);
+        else
+            text_c(cx, 144, &FONT_S, t, T->strong);
     }
     cv_rect(0, 163, 240, 1, T->hair);
 
     /* below: the sequence on its row, else the page's other rows */
     if (ui.page == PG_ARP && r == ROW_SEQ) {
         steps_strip();
+    } else if (on_chord_row()) {                /* the chord on C3, note by note */
+        int notes[SEB_CHORD_MAX], nn = seb_chord_notes(&cur_chord, 48, notes), j;
+        cv_text(8, 168, &FONT_T, cur_chord.type == CH_OFF ? "ONE NOTE A KEY" : "ON C3", T->dim);
+        for (j = 0; j < nn && cur_chord.type != CH_OFF; j++) {
+            int32_t x = 8 + j * 38;
+            note_name(notes[j], t);
+            cv_rect(x, 182, 34, 22, j == 0 ? T->accent : T->hair);
+            cv_rect(x + 1, 183, 32, 20, T->bg);
+            text_c(x + 17, 186, &FONT_XS, t, T->strong);
+        }
+        cv_text(8, 208, &FONT_T, "REC: LEARN YOUR OWN (USER)", T->dim);
     } else {
         line = 0;
         for (i = 0; i < pg->nrows && line < 4; i++) {
@@ -1313,9 +1569,14 @@ static void draw_screen(void)
         seb_param_text(P_MODE, seb_get(P_MODE), t);
         text_cat(t, seb_get(P_BIN) > 0.5f ? " BIN" : "");
     }
+    if (cur_chord.type != CH_OFF && !seq_rec) {
+        text_cat(t, " ");
+        text_cat(t, SEB_CHORD_NAMES[cur_chord.type]);
+    }
     if (hold_on)
         text_cat(t, " HOLD");
-    text_c(120, 225, &FONT_XS, t, seq_rec || seq_playing || arp_on || hold_on ? T->accent : T->dim);
+    text_c(120, 225, &FONT_XS, t,
+           seq_rec || seq_playing || arp_on || hold_on || cur_chord.type != CH_OFF ? T->accent : T->dim);
     t[0] = 0;
     text_cat(t, "CPU ");
     int_text((int32_t)plat_cpu_pct(), t + 4);
@@ -1435,6 +1696,7 @@ void app_frame(void)
     static int32_t last_voices = -1;
     static uint32_t last_cpu_draw, msg_shown;
     static int8_t last_step = -2, last_rec = -2;
+    static uint8_t last_learning;
     uint32_t now = plat_ms();
     input();
     cpu_guard();
@@ -1457,6 +1719,10 @@ void app_frame(void)
     }
     if (voices_now != last_voices) {
         last_voices = voices_now;
+        ui.redraw = 1;
+    }
+    if (learning != last_learning) {            /* a chord learnt (or not): its notes on the screen */
+        last_learning = learning;
         ui.redraw = 1;
     }
     if (seq_pos_shown != last_step || rec_pos != last_rec) {
@@ -1513,6 +1779,12 @@ int app_expect(const char *what, int *got)
         *got = (int)set.g[G_THEME];
     else if (!strcmp(what, "intro"))
         *got = ui.intro;
+    else if (!strcmp(what, "chord"))
+        *got = cur_chord.type;
+    else if (!strcmp(what, "chord_n"))
+        *got = cur_chord.n;
+    else if (!strcmp(what, "learning"))
+        *got = learning;
     else
         return 0;
     return 1;

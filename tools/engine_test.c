@@ -59,7 +59,7 @@ int main(int argc, char **argv)
         double t, rms = 0;
         char path[512], name[64];
         seb_all_notes_off(1);
-        seb_factory_load(p);
+        seb_factory_load(p, 0);
         t = now_s();
         for (pos = 0; pos < n; pos += BLOCK) {
             if (pos == 0)
@@ -94,7 +94,7 @@ int main(int argc, char **argv)
         int pos, n = SR * 2;
         double t;
         seb_all_notes_off(1);
-        seb_factory_load(0);
+        seb_factory_load(1, 0);
         seb_set(P_BIN, 0); seb_set(P_DDS1_SUPER, 1); seb_set(P_DDS2_LVL, 0.5f); seb_set(P_DDS1_MORPH, 0.5f);
         seb_set(P_CHORUS, 3); seb_set(P_DMIX, 0.3f);
         for (i = 0; i < 12; i++) seb_note_on(40 + i * 3, 0.9f);
@@ -110,7 +110,7 @@ int main(int argc, char **argv)
         int pos, n = SR * 3, w = 2;
         float hold = 0, sw = 0;
         seb_all_notes_off(1);
-        seb_factory_load(1);
+        seb_factory_load(2, 0);
         seb_note_on(57, 0.8f); seb_note_on(64, 0.8f);
         for (pos = 0; pos < n; pos += BLOCK) {
             if (pos >= SR / 2 && (pos / BLOCK) % 43 == 0) { w = (w + 5) % 16; seb_set(P_DDS1_WAVE, (float)w); }
