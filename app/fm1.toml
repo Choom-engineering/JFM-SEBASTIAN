@@ -19,4 +19,4 @@ description = "Sebastian, a binaural hybrid polysynth after the Super 6 school: 
 tags = ["synth"]
 install = "https://choom-engineering.github.io/JFM-SEBASTIAN/install/"
 site = "https://choom-engineering.github.io/JFM-SEBASTIAN/"
-screenshot = "docs/img/screen.png"
+screenshot = "app/docs/img/screen.png"   # relative to the repository
