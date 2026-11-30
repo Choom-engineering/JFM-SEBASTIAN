@@ -1647,54 +1647,132 @@ static void draw(void)
 }
 
 /* ---------------------------------------------------------------------------------------- the intro */
-/* black; an amber line opens; the wordmark comes up; the maker types in; the unit's name; then the panel */
-#define INTRO_MS 2700u
+/* a terminal at power-up: a scan line drops, the wordmark's eight stripes slide in from either side (amber, then
+ * white), a light runs across them, the maker and the unit are typed below, then it all goes dark */
+#define INTRO_MS 3400u
 #define I_BG RGB(0, 0, 0)
 #define I_WHITE RGB(242, 240, 234)
 #define I_AMBER RGB(255, 150, 54)
 #define I_DIM RGB(120, 116, 110)
+#define I_HAIR RGB(38, 36, 34)
+#define I_X 8                                   /* the wordmark's place */
+#define I_Y 86
+#define I_STRIPES 8                             /* 5 rows each: 3 lit, 2 dark */
+
+static float i_ease(float u)                    /* 0 .. 1, fast then gentle */
+{
+    u = u < 0.0f ? 0.0f : u > 1.0f ? 1.0f : u;
+    u = 1.0f - u;
+    return 1.0f - u * u * u;
+}
+
+static void intro_type(int32_t y, const felucca_font_t *f, const char *m, uint32_t t, uint32_t at, uint32_t ms,
+                       uint16_t c, int cursor)
+{
+    char s[48];
+    uint32_t n = t > at ? (t - at) / ms : 0u, i;
+    if (t <= at)
+        return;
+    for (i = 0; i < n && m[i] && i < sizeof s - 1; i++)
+        s[i] = m[i];
+    s[i] = 0;
+    {
+        int32_t x = (240 - text_w(f, m)) / 2;
+        cv_text(x, y, f, s, c);
+        if (cursor && ((t / 140u) & 1u))
+            cv_rect(x + text_w(f, s) + 1, y + 1, 4, 6, c);
+    }
+}
+
+static void intro_scene(uint32_t t)
+{
+    float out = t > 3000u ? (float)(t - 3000u) / 400.0f : 0.0f;   /* the fade out at the end */
+    float sweep = t > 1450u && t < 2150u ? -30.0f + 300.0f * (float)(t - 1450u) / 700.0f : -999.0f;
+    int32_t k, i, j, bpr = (LOGO_IBM_W + 1) / 2;
+    char id[9], s[48];
+    /* the scan line, dropping to the wordmark */
+    if (t < 420u) {
+        int32_t y = (int32_t)(I_Y * t / 420u);
+        cv_rect(0, y, 240, 1, mix565(I_AMBER, I_BG, (float)t / 420.0f));
+        cv_rect(0, y - 1, 240, 1, mix565(I_AMBER, I_BG, 0.6f + (float)t / 1050.0f));
+    }
+    /* the rules above and below, opening from the middle */
+    if (t > 900u) {
+        int32_t w = (int32_t)(232.0f * i_ease((float)(t - 900u) / 500.0f));
+        uint16_t c = mix565(I_HAIR, I_BG, out);
+        cv_rect(120 - w / 2, I_Y - 12, w, 1, c);
+        cv_rect(120 - w / 2, I_Y + LOGO_IBM_H + 9, w, 1, c);
+    }
+    /* the stripes */
+    for (k = 0; k < I_STRIPES; k++) {
+        uint32_t at = 300u + (uint32_t)k * 70u;
+        float u, e;
+        int32_t dx;
+        if (t <= at)
+            continue;
+        u = (float)(t - at) / 520.0f;
+        e = i_ease(u);
+        dx = (int32_t)((1.0f - e) * 250.0f) * ((k & 1) ? 1 : -1);
+        for (j = k * 5; j < k * 5 + 3; j++)
+            for (i = 0; i < LOGO_IBM_W; i++) {
+                uint32_t a = LOGO_IBM[j * bpr + i / 2];
+                float d;
+                uint16_t c;
+                a = (i & 1) ? (a & 15u) : (a >> 4);
+                if (!a)
+                    continue;
+                c = mix565(I_AMBER, I_WHITE, u > 1.0f ? 1.0f : u * u);   /* amber while it moves */
+                d = (float)(I_X + i) - sweep;                            /* the light running across */
+                if (d > -26.0f && d < 26.0f)
+                    c = mix565(c, I_AMBER, 1.0f - (d < 0.0f ? -d : d) / 26.0f);
+                c = mix565(c, I_BG, out);
+                cv_pset(I_X + i + dx, I_Y + j, mix565(I_BG, c, (float)a / 15.0f));
+            }
+    }
+    /* the corners: a place and a date; at the end, the invitation */
+    if (t > 500u) {
+        uint16_t c = mix565(I_DIM, I_BG, out);
+        intro_type(16, &FONT_XS, "LOS ANGELES  -  NOVEMBER 2019", t, 500u, 20u, c, 0);
+        if (t > 950u) {
+            int32_t w = (int32_t)(120.0f * i_ease((float)(t - 950u) / 600.0f));
+            cv_rect(120 - w / 2, 36, w, 1, mix565(I_HAIR, I_BG, out));
+            cv_rect(120 - w / 2, 208, w, 1, mix565(I_HAIR, I_BG, out));
+        }
+    }
+    if (t > 2700u && ((t / 300u) & 1u))
+        text_c(120, 220, &FONT_XS, "PRESS ANY KEY", mix565(I_DIM, I_BG, out));
+    /* above: the firmware; below: the maker, then the unit */
+    if (t > 1250u) {
+        s[0] = 0;
+        text_cat(s, "SEBASTIAN OS");
+        if (strcmp(APP_VERSION, "DEV")) {          /* a release: its number (the simulator's card: none) */
+            text_cat(s, " ");
+            text_cat(s, APP_VERSION);
+        }
+        intro_type(56, &FONT_T, s, t, 1250u, 24u, mix565(I_DIM, I_BG, out), 0);
+    }
+    intro_type(I_Y + LOGO_IBM_H + 20, &FONT_XS, "BRADBURY APARTMENTS INSTRUMENTS", t, 1500u, 22u,
+               mix565(I_WHITE, I_BG, out), 0);
+    plat_dev_name(id, plat_dev_id());
+    s[0] = 0;
+    text_cat(s, "UNIT ");
+    text_cat(s, id);
+    text_cat(s, " - 12 ENGINES - BINAURAL");
+    intro_type(I_Y + LOGO_IBM_H + 36, &FONT_T, s, t, 2250u, 16u, mix565(I_AMBER, I_BG, out), 1);
+}
 
 static void intro_frame(uint32_t t)
 {
-    float out = t > 2350u ? (float)(t - 2350u) / 350.0f : 0.0f;   /* the fade out at the end */
-    float a;
-    char s[40];
-    int32_t w;
-    cv_begin(240, 80, I_BG);
-    cv_oy = -80;
-    cv_y0 = 0;
-    cv_y1 = 80;
-    /* the line */
-    w = t < 350u ? (int32_t)(200u * t / 350u) : 200;
-    cv_rect(120 - w / 2, 123, w, 1, mix565(t < 900u ? I_AMBER : mix565(I_AMBER, I_DIM, 0.6f), I_BG, out));
-    /* the wordmark */
-    if (t > 350u) {
-        a = fm_minf(1.0f, (float)(t - 350u) / 700.0f);
-        logo((240 - LOGO_BIG_W) / 2, 98, LOGO_BIG, LOGO_BIG_W, LOGO_BIG_H,
-             mix565(I_BG, mix565(I_WHITE, I_BG, out), a * a), I_BG);
+    uint32_t b;
+    for (b = 0; b < 3u; b++) {
+        cv_begin(240, 80, I_BG);
+        cv_oy = -(int32_t)(b * 80u);
+        cv_y0 = 0;
+        cv_y1 = 80;
+        intro_scene(t);
+        cv_oy = 0;
+        cv_blit(0, b * 80u);
     }
-    /* the maker, typed */
-    if (t > 1050u) {
-        static const char M[] = "BRADBURY APARTMENTS INSTRUMENTS";
-        uint32_t n = (t - 1050u) / 18u, i;
-        for (i = 0; i < n && M[i] && i < sizeof s - 1; i++)
-            s[i] = M[i];
-        s[i] = 0;
-        cv_text((240 - text_w(&FONT_XS, M)) / 2, 129, &FONT_XS, s, mix565(I_DIM, I_BG, out));
-    }
-    /* the unit */
-    if (t > 1700u) {
-        char id[9];
-        a = fm_minf(1.0f, (float)(t - 1700u) / 400.0f);
-        plat_dev_name(id, plat_dev_id());
-        s[0] = 0;
-        text_cat(s, "UNIT ");
-        text_cat(s, id);
-        text_cat(s, "  -  12 ENGINES");
-        text_c(120, 145, &FONT_T, s, mix565(I_BG, mix565(I_AMBER, I_BG, out), a));
-    }
-    cv_oy = 0;
-    cv_blit(0, 80);
 }
 
 void app_splash(void)                           /* the first frame of the intro: black */
