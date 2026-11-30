@@ -73,8 +73,8 @@ Le clavier est sensible à la vélocité ; appuyer plus fort sur une touche tenu
 
 Chaque son a son accord (ligne CHORD de PERF ou d'ARP) : une touche le joue, transposé. Voicings OCT, 5TH, OCT+5,
 SUS2, SUS4, MAJ, MIN, MAJ7, MIN7, MIN9, ADD9, VANGELIS, un voicing ouvert sur deux octaves (fondamentale, quinte,
-neuvième, dixième, douzième), et VANGEL 2, sans tierce, qui flotte (fondamentale, quinte, septième majeure,
-neuvième, treizième) ; STRUM décale les notes de 0 à 100 ms. Ton propre accord : REC sur la ligne CHORD, joue
+neuvième, dixième, douzième), et VANGEL 2, plus doux (fondamentale, quinte, octave, dixième, treizième : une sixte
+majeure ouverte) ; STRUM décale les notes de 0 à 100 ms. Ton propre accord : REC sur la ligne CHORD, joue
 l'accord (jusqu'à six notes), relâche ; il est gardé à partir de sa note la plus grave, sous le nom USER. SAVE le
 garde avec le son. L'arpégiateur arpège l'accord ; un pas d'une seule note du séquenceur le joue.
 

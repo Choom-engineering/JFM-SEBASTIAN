@@ -11,18 +11,21 @@ typedef struct {
 
 static const pv_t INIT[] = {END};
 
-/* RBATTY: a wide, slow pad in the manner of the 80s film scores: two detuned layers, a brassy filter swell, vibrato
- * that comes in late, binaural width, chorus I+II and a long ping-pong; its chord is the open VANGELIS voicing */
+/* RBATTY: a wide, slow pad in the manner of the 80s film scores, on what makes BRADBURY drift: the two ears' filters
+ * far apart, a fast shimmer on the filter, a lot of drift, a long fed-back delay and a little drive; a triangle an
+ * octave up for the ice on top, the wave slowly turning, and the open VANGEL 2 chord, strummed */
 static const pv_t RBATTY[] = {
-    {P_DDS1_WAVE, 2}, {P_DDS1_SUPER, 1}, {P_DDS1_SDET, 0.3f}, {P_DDS1_SMIX, 0.55f}, {P_DDS1_LVL, 0.8f},
-    {P_DDS2_SHAPE, 1}, {P_DDS2_PW, 0.42f}, {P_DDS2_LVL, 0.3f}, {P_DDS2_FINE, 6},
-    {P_CUTOFF, 900}, {P_RES, 0.2f}, {P_ENVAMT, 0.5f}, {P_KEYTRK, 0.5f}, {P_SAT, 0.3f}, {P_VCFVEL, 0.5f},
-    {P_E1A, 1.2f}, {P_E1D, 3.0f}, {P_E1S, 0.45f}, {P_E1R, 3.0f},
-    {P_E2A, 0.8f}, {P_E2D, 1.5f}, {P_E2S, 0.9f}, {P_E2R, 3.5f}, {P_VCAVEL, 0.4f},
-    {P_L1RATE, 5.2f}, {P_L1PITCH, 0.08f}, {P_L1FILT, 0.05f}, {P_L1DELAY, 0.6f}, {P_L1FADE, 1.2f},
-    {P_BIN, 1}, {P_BINDET, 0.35f}, {P_BINFILT, 0.3f}, {P_BINLFO, 0.5f}, {P_DRIFT, 0.4f}, {P_BEND, 2},
-    {P_DRIVE, 0.1f}, {P_CHORUS, 3}, {P_DTIME, 480}, {P_DFB, 0.5f}, {P_DTONE, 3000}, {P_DPP, 1}, {P_DMIX, 0.28f},
-    {P_MASTER, -6}, END};
+    {P_DDS1_WAVE, 2}, {P_DDS1_SUPER, 1}, {P_DDS1_SDET, 0.45f}, {P_DDS1_SMIX, 0.8f}, {P_DDS1_LVL, 0.8f},
+    {P_L2SHAPE, 1}, {P_L2RATE, 0.12f}, {P_L2MORPH, 0.25f},
+    {P_DDS2_SHAPE, 2}, {P_DDS2_OCT, 1}, {P_DDS2_LVL, 0.3f}, {P_DDS2_FINE, 7},
+    {P_HPF, 140}, {P_CUTOFF, 1900}, {P_RES, 0.15f}, {P_ENVAMT, 0.45f}, {P_KEYTRK, 0.6f}, {P_SAT, 0.2f},
+    {P_VCFVEL, 0.3f},
+    {P_E1A, 0.9f}, {P_E1D, 2.5f}, {P_E1S, 0.4f}, {P_E1R, 2.5f},
+    {P_E2A, 0.7f}, {P_E2D, 1.2f}, {P_E2S, 0.9f}, {P_E2R, 3.5f}, {P_VCAVEL, 0.4f},
+    {P_L1RATE, 7.0f}, {P_L1FILT, 0.15f}, {P_L1FADE, 1.5f},
+    {P_BIN, 1}, {P_BINDET, 0.4f}, {P_BINFILT, 0.8f}, {P_BINLFO, 0.46f}, {P_DRIFT, 0.6f}, {P_BEND, 2},
+    {P_DRIVE, 0.3f}, {P_CHORUS, 1}, {P_DTIME, 420}, {P_DFB, 0.75f}, {P_DTONE, 4000}, {P_DPP, 1}, {P_DMIX, 0.3f},
+    {P_MASTER, -7}, END};
 
 /* GAFF: a lead that wanders: vowel morphing, a fifth above, vibrato in opposite phase in each ear, glide */
 static const pv_t GAFF[] = {
@@ -231,12 +234,12 @@ const char *const SEB_CHORD_NAMES[CH_COUNT] = {"OFF", "5TH", "OCT+5", "SUS2", "S
                                                "MIN9", "ADD9", "VANGELIS", "USER", "VANGEL 2", "OCT"};
 const uint8_t SEB_CHORD_ORDER[CH_COUNT] = {CH_OFF, CH_OCT, CH_5TH, CH_OCT5, CH_SUS2, CH_SUS4, CH_MAJ, CH_MIN,
                                            CH_MAJ7, CH_MIN7, CH_MIN9, CH_ADD9, CH_VANGELIS, CH_VANGEL2, CH_USER};
-/* the voicings, from the root, in semitones. VANGELIS is open: root, fifth, ninth, tenth, twelfth. VANGEL 2 floats:
- * no third at all, root, fifth, major seventh, ninth and thirteenth (C G B D A: a maj9 add13 that never settles) */
+/* the voicings, from the root, in semitones. VANGELIS is open: root, fifth, ninth, tenth, twelfth. VANGEL 2 is the
+ * sweeter one: root, fifth, octave, tenth and thirteenth (C G C E A: an open major sixth, nothing rubbing) */
 static const int8_t VOICINGS[CH_COUNT][SEB_CHORD_MAX + 1] = {
     {1, 0}, {2, 0, 7}, {3, 0, 7, 12}, {3, 0, 2, 7}, {3, 0, 5, 7}, {3, 0, 4, 7}, {3, 0, 3, 7}, {4, 0, 4, 7, 11},
     {4, 0, 3, 7, 10}, {5, 0, 3, 7, 10, 14}, {4, 0, 4, 7, 14}, {5, 0, 7, 14, 16, 19}, {1, 0},
-    {5, 0, 7, 11, 14, 21}, {2, 0, 12},
+    {5, 0, 7, 12, 16, 21}, {2, 0, 12},
 };
 
 int seb_chord_notes(const seb_chord_t *c, int root, int *out)

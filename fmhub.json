@@ -1,0 +1,10 @@
+{
+  "what": "Sebastian turns the FM-1 into a binaural hybrid polysynth: six stereo voices of two engines each, Super wavetables, a 24 dB ladder, chords per sound (Vangelis-style voicings or your own), an arpeggiator, a 16-step sequencer and twenty sounds after the 80s film scores.",
+  "author": "Bradbury Apartments Instruments",
+  "kinds": ["synth", "chords"],
+  "play": "https://choom-engineering.github.io/JFM-SEBASTIAN/emu/",
+  "cheat": "https://choom-engineering.github.io/JFM-SEBASTIAN/cheat/",
+  "image": "app/docs/img/screen.png",
+  "color": "#FF9636",
+  "sounds": "own"
+}

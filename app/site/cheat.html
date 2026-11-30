@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SEBASTIAN for the M-VAVE FM-1 — cheat sheet</title>
+<style>
+  :root { --bg:#050607; --line:#2a2c30; --text:#d8d7d2; --strong:#f4f3ee; --dim:#8a8e94; --amber:#ff9636; }
+  * { box-sizing: border-box; }
+  html { background: var(--bg); }
+  body { margin: 0 auto; max-width: 1180px; padding: 28px 32px 40px; color: var(--text);
+         font: 13px/1.45 "Inter", "Helvetica Neue", Arial, sans-serif; }
+  header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+           border-bottom: 1px solid var(--line); padding-bottom: 12px; margin-bottom: 18px; }
+  h1 { margin: 0; font-weight: 300; font-size: 30px; letter-spacing: .3em; color: var(--strong); }
+  header p { margin: 0; color: var(--dim); letter-spacing: .14em; font-size: 11px; text-transform: uppercase; }
+  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 26px; }
+  section { min-width: 0; }
+  h2 { margin: 0 0 8px; font-size: 11px; font-weight: 600; letter-spacing: .2em; text-transform: uppercase;
+       color: var(--strong); border-bottom: 1px solid var(--line); padding-bottom: 5px; }
+  h2 b { color: var(--amber); font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; }
+  td { padding: 3px 0; vertical-align: top; border-bottom: 1px solid #15171a; }
+  td:first-child { color: var(--strong); white-space: nowrap; padding-right: 12px; font-weight: 600;
+                   letter-spacing: .04em; width: 1%; }
+  kbd { font: 600 10.5px/1 "Inter", Arial, sans-serif; color: var(--bg); background: var(--strong); border-radius: 3px;
+        padding: 2px 5px; letter-spacing: .06em; }
+  .a { color: var(--amber); }
+  .dim { color: var(--dim); }
+  ul { margin: 0; padding-left: 16px; }
+  li { margin: 2px 0; }
+  footer { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 10px; color: var(--dim); font-size: 11px;
+           display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  a { color: var(--amber); }
+  @media (max-width: 900px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 600px) { .grid { grid-template-columns: minmax(0, 1fr); } body { padding: 18px; } }
+  @media print {
+    @page { size: A4 landscape; margin: 10mm; }
+    html, body { background: #fff; }
+    body { max-width: none; padding: 0; font-size: 9.6px; color: #222; }
+    :root { --line:#bbb; --text:#222; --strong:#000; --dim:#666; --amber:#c25e00; }
+    td { border-bottom-color: #e3e3e3; }
+    kbd { color: #fff; background: #000; }
+    h1 { font-size: 22px; }
+    .grid { gap: 10px 18px; }
+    footer a { color: #000; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>SEBASTIAN</h1>
+  <p>Bradbury Apartments Instruments · binaural hybrid polysynth for the M-VAVE FM-1 · cheat sheet</p>
+</header>
+
+<div class="grid">
+  <section>
+    <h2>The panel</h2>
+    <table>
+      <tr><td><kbd>HOME</kbd> <kbd>SEL</kbd> <kbd>EDIT</kbd></td><td>pages PERF, OSC, FILT</td></tr>
+      <tr><td><kbd>ENV</kbd> <kbd>LFO</kbd> <kbd>GLO</kbd> <kbd>FX</kbd></td><td>pages ENV, LFO, VOICE, FX — the page's own button again: its next row</td></tr>
+      <tr><td>K1 – K4</td><td>the four settings of the row on screen (turn fast to go further)</td></tr>
+      <tr><td>SELECT</td><td>the row</td></tr>
+      <tr><td>ALGORITHM</td><td>DDS 1's wave, from any page</td></tr>
+      <tr><td>PRESET</td><td>the sound: F01–F20 factory, U01–U64 yours</td></tr>
+      <tr><td><kbd>SAVE</kbd></td><td>PRESET picks a user slot, <kbd>SAVE</kbd> again writes it; a page button cancels</td></tr>
+      <tr><td><kbd>OCT-</kbd> <kbd>OCT+</kbd></td><td>the keys' octave, −2 … +2</td></tr>
+      <tr><td>MASTER</td><td>volume</td></tr>
+      <tr><td>keys</td><td>velocity; press harder on a held key for vibrato</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>Pages · <b>K1 · K2 · K3 · K4</b></h2>
+    <table>
+      <tr><td>PERF</td><td>cutoff · reso · env amt · super detune / binaural detune · drift · chorus · delay mix / VCA attack · release · LFO 1 rate · → filter / <span class="a">chord · strum · binaural</span></td></tr>
+      <tr><td>OSC</td><td>DDS 1 wave · morph · octave · level / super · detune · mix · ring / DDS 2 shape · octave · coarse · fine / PW · sync · level · x-mod / env 1 → DDS 2</td></tr>
+      <tr><td>FILT</td><td>HPF · cutoff · reso · env amt / key track · saturation · velocity</td></tr>
+      <tr><td>ENV</td><td>ENV 1 (filter) ADSR / ENV 2 (amp) ADSR / velocity → filter, → amp</td></tr>
+      <tr><td>LFO</td><td>LFO 1 rate · shape · → pitch · → filter / delay · fade · → PW · key sync / LFO 2 rate · shape · → DDS 1 · → morph / → PW</td></tr>
+      <tr><td>VOICE</td><td>binaural · detune · filter offset · LFO phase / mode · unison detune · glide · drift / bend · theme · CPU</td></tr>
+      <tr><td>FX</td><td>drive · chorus · delay mix · volume / delay time · feedback · tone · ping-pong</td></tr>
+      <tr><td>ARP</td><td>arp · mode · rate · octaves / gate · tempo · sync / seq length · rate · gate · swing / chord</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>The voice</h2>
+    <ul>
+      <li><b>Binaural</b> on: 6 voices, each played by two engines, one per ear, a little apart in pitch, filter and LFO. Off: 12 voices.</li>
+      <li><b>DDS 1</b>: 16 band-limited wavetables, morph to the next; <b>Super</b>: 7 detuned copies.</li>
+      <li><b>DDS 2</b>: saw, pulse (PWM), triangle, noise; hard sync to DDS 1, cross and ring modulation.</li>
+      <li><b>Filters</b>: 12 dB high-pass, 24 dB ladder with saturation.</li>
+      <li><b>Mode</b>: POLY, MONO (legato), UNI 2 / 4 / 6.</li>
+      <li><b>Effects</b>: drive, chorus I / II / I+II, stereo or ping-pong delay to 600 ms.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Chords · <b>each sound its own</b></h2>
+    <ul>
+      <li>Row <span class="a">CHORD</span> (PERF or ARP): one key plays the chord, transposed. <b>STRUM</b> spreads its notes, 0–100 ms.</li>
+      <li>OCT · 5TH · OCT+5 · SUS2 · SUS4 · MAJ · MIN · MAJ7 · MIN7 · MIN9 · ADD9 · <b>VANGELIS</b> (1 5 9 10 12) · <b>VANGEL 2</b> (1 5 8 10 13) · USER</li>
+      <li><b>Your own</b>: <kbd>REC</kbd> on a CHORD row, play up to six notes, release — kept from its lowest note as USER. <kbd>SAVE</kbd> keeps it with the sound.</li>
+      <li>The arpeggiator arpeggiates the chord; a one-note sequence step plays it.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Arpeggiator · sequencer</h2>
+    <table>
+      <tr><td><kbd>ARP</kbd></td><td>arpeggiator on / off, and its page. UP · DOWN · UP-DN · RANDOM · ORDER, 1/4 … 1/32, 1–4 octaves. A sound may bring its own (TYRELL, KOWALSKI).</td></tr>
+      <tr><td><kbd>SEQ</kbd></td><td>the sequencer's row; <kbd>SEQ</kbd> again: step recording — a note or chord per step, release to go on, <kbd>PLAY</kbd> = rest, <kbd>SEQ</kbd> = done</td></tr>
+      <tr><td><kbd>PLAY</kbd></td><td>sequence play / stop; a key transposes it while it plays; the step lights on the white keys</td></tr>
+      <tr><td><kbd>PLAY</kbd> held</td><td><span class="a">HOLD</span>: notes, or the arpeggio, latched</td></tr>
+      <tr><td>clock</td><td>TEMPO 40–240 · SYNC <b>AUTO</b> follows MIDI clock, start and stop when it comes · INT · MIDI</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>MIDI · system</h2>
+    <table>
+      <tr><td>in</td><td>USB, TRS, Bluetooth, any channel: notes, bend, mod wheel (vibrato), sustain, all notes off, clock, start / stop</td></tr>
+      <tr><td>out</td><td>the keys, over USB and Bluetooth</td></tr>
+      <tr><td><kbd>REC</kbd> held 1 s</td><td>Bluetooth MIDI on / off</td></tr>
+      <tr><td>THEME</td><td>DARK or LIGHT (VOICE, row SYSTEM)</td></tr>
+      <tr><td>CPU</td><td>360 or 396 MHz, from the next start; a failed start comes back at 360</td></tr>
+      <tr><td>footer</td><td>octave · mode, chord, HOLD · CPU load, and <span class="a">X n</span>: late audio blocks since the start (Sebastian sheds a voice at once, and gives it back when calm)</td></tr>
+    </table>
+  </section>
+</div>
+
+<footer>
+  <span>F01 RBATTY · F02 RACHAEL · F03 GAFF · F04 PRIS · F05 TYRELL · F06 KOWALSKI · F07 CHEW · F08 BRADBURY · F09 BRASS 80 · F10 RAINFALL · F11–F19 the plugin's · F20 INIT</span>
+  <span><a href="../">choom-engineering.github.io/JFM-SEBASTIAN</a> · <a href="../emu/">play it in the browser</a> · <a href="../manual/">manual (FR)</a></span>
+</footer>
+</body>
+</html>

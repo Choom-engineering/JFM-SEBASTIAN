@@ -47,6 +47,17 @@ tools/make_logo.py      le logo (Syncopate) -> app/logo.h
 base/                   fm1-base (sous-module, MPL-2.0), avec felucca-bsp
 ```
 
+## Données enregistrées
+
+Sebastian garde ses réglages et le son courant dans l'objet de réglages de Felucca (0xFC000) et ses 64 sons
+utilisateur dans la zone de données (0xD0000–0xD5FFF et 0xD8000–0xD9FFF). Il ne lit pas les projets d'autres
+firmwares ; un autre firmware qui écrit à ces adresses peut effacer les sons utilisateur de Sebastian, et
+inversement. Les sons des versions 0.1 à 0.3 sont repris automatiquement.
+
+*Saved data: settings in Felucca's settings object (0xFC000), the 64 user sounds at 0xD0000–0xD5FFF and
+0xD8000–0xD9FFF. Sebastian does not read other firmwares' projects; one writing there may overwrite its user sounds,
+and the other way round.*
+
 ## Licences
 
 Le code de Sebastian est sous licence MIT. fm1-base et felucca-bsp sont sous MPL-2.0 (non modifiés, en

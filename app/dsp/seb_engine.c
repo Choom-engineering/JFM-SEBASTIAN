@@ -653,9 +653,21 @@ static void voice_start(voice_t *v, int note, float vel, int legato)
     if (!legato || par[P_GLIDE] <= 0.001f)
         if (!legato)
             v->cur = v->tgt;
-    v->n_eng = par[P_BIN] > 0.5f ? 2 : 1;
-    if (legato && v->st2 != ST_REL)
+    if (legato && v->st2 != ST_REL) {
+        v->n_eng = par[P_BIN] > 0.5f ? 2 : 1;
         return;                                  /* legato: the envelopes go on */
+    }
+    if (v->st2 != ST_IDLE && v->vca > 0.002f && v->n_eng == (par[P_BIN] > 0.5f ? 2 : 1)) {
+        /* still sounding (a mono or unison voice played again in its release): retriggered as an analog one is, the
+         * oscillators and filters going on and the envelopes attacking from where they are: no click */
+        v->st1 = v->st2 = ST_ATT;
+        for (e = 0; e < v->n_eng; e++) {
+            v->e[e].lfo_wait = 0.0f;             /* the LFO's delay and fade start again */
+            v->e[e].lfo_fade = 0.0f;
+        }
+        return;
+    }
+    v->n_eng = par[P_BIN] > 0.5f ? 2 : 1;
     v->st1 = v->st2 = ST_ATT;
     if (legato)
         return;

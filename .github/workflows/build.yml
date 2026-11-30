@@ -121,6 +121,7 @@ jobs:
           python3 base/tools/build.py app --web
           VERSION="${{ needs.firmware.outputs.version }}"
           python3 base/tools/make_site.py app "app/build/sebastian-${VERSION}.fwsc" "$VERSION" _site
+          mkdir -p _site/cheat && cp app/site/cheat.html _site/cheat/index.html   # the cheat sheet (fmhub.json "cheat")
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

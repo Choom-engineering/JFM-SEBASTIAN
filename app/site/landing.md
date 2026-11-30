@@ -14,7 +14,7 @@ Version {{VERSION}}. Tu l'installes à tes risques ; l'installateur sait remettr
 
 - [L'essayer dans le navigateur](emu/), avec le son : c'est le même code que sur le FM-1.
 - [Installer](install/) depuis Chrome ou Edge, le FM-1 branché en USB.
-- Le [Manuel](manual/) : les pages, les commandes, les presets, le MIDI.
+- Le [Manuel](manual/) : les pages, les commandes, les presets, le MIDI ; l'[aide-mémoire](cheat/) d'une page (en anglais, à imprimer).
 - [Télécharger {{PKG}}](firmware/{{PKG}}) pour l'installateur en ligne de commande :
   `python3 base/tools/fm1_install.py {{PKG}}`.
 - Le [Code source](https://github.com/Choom-engineering/JFM-SEBASTIAN), construit sur fm1-base et felucca-bsp

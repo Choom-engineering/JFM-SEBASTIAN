@@ -153,6 +153,31 @@ int main(int argc, char **argv)
         }
         wav("build/engine_test/steal.wav", L, R, n);
     }
+    /* mono (PRIS): a note played again in the release of the last: retriggered, no click */
+    {
+        int pos, n = SR * 3, k = 0;
+        float worst = 0, att = 0;
+        seb_all_notes_off(1);
+        seb_factory_load(3, 0);                 /* PRIS: mono, glide */
+        seb_set(P_DDS1_WAVE, 0); seb_set(P_DDS2_LVL, 0); seb_set(P_CUTOFF, 18000); seb_set(P_RES, 0);
+        seb_set(P_ENVAMT, 0); seb_set(P_CHORUS, 0); seb_set(P_DMIX, 0); seb_set(P_E2A, 0.001f);
+        seb_set(P_L1PITCH, 0); seb_set(P_L2PITCH, 0); seb_set(P_DRIFT, 0); seb_set(P_GLIDE, 0);
+        for (pos = 0; pos < n; pos += BLOCK) {
+            int sec = pos / SR, prev = pos ? (pos - BLOCK) / SR : -1;
+            if (sec != prev) {
+                if (k) seb_note_off(55 + 2 * (k - 1));
+                if (sec < 2) seb_note_on(55 + 2 * k++, 0.8f);
+            }
+            if (pos / (SR / 2) != (pos ? (pos - BLOCK) / (SR / 2) : -1) && (pos / (SR / 2)) % 2 == 1)
+                seb_note_off(55 + 2 * (k - 1));   /* released half a second before the next */
+            seb_render(L + pos, R + pos, BLOCK, 0, 0);
+        }
+        for (i = 2; i < 4000; i++) att = fmaxf(att, fabsf(L[i] - 2 * L[i - 1] + L[i - 2]));
+        for (i = SR - 256; i < SR + 4000; i++) worst = fmaxf(worst, fabsf(L[i] - 2 * L[i - 1] + L[i - 2]));
+        printf("mono note in the last one's release: largest step %.4f; the first attack %.4f (x%.2f)\n", worst, att,
+               worst / att);
+        if (worst > att * 1.5f) ok = 0;
+    }
     printf(ok ? "\nALL OK\n" : "\nFAILED\n");
     return ok ? 0 : 1;
 }
