@@ -17,7 +17,7 @@ une fois la première version publiée. Le [manuel](app/docs/MANUAL.md).
 ## Construire
 
 Chaque push sur `main` est testé et compilé par GitHub Actions ; le `.fwsc` est dans les artefacts du run.
-Un tag `vX.Y.Z` publie une release et le site (installateur, émulateur navigateur, manuel).
+Changer le fichier `VERSION` sur `main` publie la version : tag, release avec le `.fwsc`, et le site (installateur, émulateur navigateur, manuel).
 
 En local :
 
