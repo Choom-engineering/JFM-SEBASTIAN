@@ -6,5 +6,6 @@
   "cheat": "https://choom-engineering.github.io/JFM-SEBASTIAN/cheat/",
   "image": "app/docs/img/screen.png",
   "color": "#FF9636",
-  "sounds": "own"
+  "sounds": "own",
+  "verify": "hub-b291a705"
 }
