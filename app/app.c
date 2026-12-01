@@ -1486,6 +1486,7 @@ static void steps_strip(void)                   /* the sequence: 16 steps in two
     }
 }
 
+static void battery_icon(int32_t x, int32_t y);
 static void draw_screen(void)
 {
     const page_t *pg = &PAGES[ui.page];
@@ -1537,6 +1538,7 @@ static void draw_screen(void)
         }
         cv_text(8, 20, &FONT_XS, t, T->hdr_dim);
         logo(131, 24, LOGO_SMALL, LOGO_SMALL_W, LOGO_SMALL_H, T->hdr_dim, T->hdr_bg);
+        battery_icon(214, 7);
     }
 
     /* the tabs */
@@ -1661,6 +1663,31 @@ static void draw_screen(void)
     }
     cv_text(232 - text_w(&FONT_XS, t), 225, &FONT_XS, t,
             plat_cpu_pct() > 85u || (xr_at && now - xr_at < 3000u) ? T->accent : T->dim);
+}
+
+/* the battery, top right: three bars (the platform's 0 .. 3; none left: the accent), a bolt on USB power; nothing
+ * before the first reading (and in the browser emulator) */
+static void battery_icon(int32_t x, int32_t y)
+{
+    int b = plat_battery(), i;
+    uint16_t c;
+    if (b < 0)
+        return;
+    c = b == 0 ? T->accent : T->hdr_dim;
+    cv_rect(x, y, 16, 1, c);                    /* the case, 16 x 9, and its tip */
+    cv_rect(x, y + 8, 16, 1, c);
+    cv_rect(x, y, 1, 9, c);
+    cv_rect(x + 15, y, 1, 9, c);
+    cv_rect(x + 16, y + 3, 2, 3, c);
+    if (b == 4) {                               /* on USB: a bolt */
+        static const uint8_t BOLT[5] = {0x18, 0x30, 0x7C, 0x18, 0x30};   /* 7 columns, 5 rows */
+        for (i = 0; i < 35; i++)
+            if (BOLT[i / 7] >> (6 - i % 7) & 1u)
+                cv_pset(x + 4 + i % 7, y + 2 + i / 7, T->hdr_name);
+        return;
+    }
+    for (i = 0; i < b && i < 3; i++)
+        cv_rect(x + 2 + i * 4, y + 2, 3, 5, c);
 }
 
 static void draw(void)
