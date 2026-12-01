@@ -10,7 +10,7 @@ Firmware pour le **M-VAVE FM-1** : un polysynthé hybride binaural, portage emba
 - drive, chorus I / II / I+II, délai stéréo 600 ms ping-pong, limiteur doux
 - les deux cœurs du FM-1 se partagent les voix ; les voix suivent la charge du processeur
 - 20 sons d'usine (RBATTY, RACHAEL, GAFF, PRIS, TYRELL, KOWALSKI, CHEW, BRADBURY…), 64 emplacements utilisateur ;
-  MIDI USB, TRS et Bluetooth
+  MIDI USB, TRS et Bluetooth (réception sur tous les canaux ou sur un seul : VOICE > SYSTEM > MIDI IN)
 - accord et arpège par son : 14 voicings dont VANGELIS et VANGEL 2, ton accord appris (USER), strum
 - arpégiateur (5 modes), séquenceur 16 pas avec enregistrement pas à pas, horloge interne ou MIDI
 - intro animée, thème sombre ou clair, processeur 360 ou 396 MHz au choix

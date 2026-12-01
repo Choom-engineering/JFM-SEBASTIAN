@@ -14,7 +14,7 @@
  * Chords (PERF or ARP, row CHORD): each key plays the sound's chord, its notes strummed; REC there learns your own
  * (play it, release: kept from its lowest note, as USER). Each sound keeps its chord.
  * Step recording (SEQ twice): play a note or a chord, release, it is the next step; PLAY puts a rest; SEQ ends it.
- * While a sequence plays, a key transposes it. MIDI in (USB, TRS, Bluetooth, any channel): notes, bend, mod wheel,
+ * While a sequence plays, a key transposes it. MIDI in (USB, TRS, Bluetooth; every channel or one, VOICE > SYSTEM > MIDI IN): notes, bend, mod wheel,
  * sustain, all notes off, and the clock with start / stop (SYNC AUTO or MIDI). The keys go out over USB and BLE. */
 #include "fastmath.h"
 #include "seb_engine.h"
@@ -23,7 +23,7 @@
 
 /* ----------------------------------------------------------------------------------- the app's own settings */
 enum { G_ARP_ON, G_ARP_MODE, G_ARP_RATE, G_ARP_OCT, G_ARP_GATE, G_TEMPO, G_SYNC, G_SEQ_LEN, G_SEQ_RATE, G_SEQ_GATE,
-       G_SWING, G_THEME, G_TURBO, G_CHORD, G_STRUM, G_COUNT };   /* CHORD, STRUM: the sound's (cur_chord) */
+       G_SWING, G_THEME, G_TURBO, G_CHORD, G_STRUM, G_MIDI_CH, G_COUNT };   /* CHORD, STRUM: the sound's (cur_chord) */
 #define GP(g) (64 + (g))                        /* a row's slot: engine parameters below 64, these above */
 
 static const char *const ARP_MODES[] = {"UP", "DOWN", "UP-DN", "RANDOM", "ORDER"};
@@ -33,6 +33,8 @@ static const char *const SYNCS[] = {"AUTO", "INT", "MIDI"};
 static const char *const THEMES[] = {"DARK", "LIGHT"};
 static const char *const TURBOS[] = {"360MHZ", "396MHZ"};
 static const char *const ONOFF2[] = {"OFF", "ON"};
+static const char *const MIDI_CHS[] = {"OMNI", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14",
+                                       "15", "16"};
 
 static const seb_param_t GDEFS[G_COUNT] = {
     {"arpOn", "ARP", PT_BOOL, U_NONE, 0, 1, 0, 1, ONOFF2},
@@ -50,15 +52,18 @@ static const seb_param_t GDEFS[G_COUNT] = {
     {"turbo", "CPU", PT_CHOICE, U_NONE, 0, 1, 0, 1, TURBOS},
     {"chord", "CHORD", PT_CHOICE, U_NONE, 0, CH_COUNT - 1, 0, 1, SEB_CHORD_NAMES},
     {"strum", "STRUM", PT_FLOAT, U_MS, 0, 100, 0, 1, 0},
+    {"midiCh", "MIDI IN", PT_CHOICE, U_NONE, 0, 16, 0, 1, MIDI_CHS},   /* 0: every channel */
 };
 static seb_chord_t cur_chord;                   /* the sound's chord, saved with it */
 
 /* ---------------------------------------------------------------------------------------------- settings */
-#define SET_MAGIC 0x53454234u                   /* "SEB4": 0.3.0's layout, the programs numbered as in 0.4 */
+#define SET_MAGIC 0x53454235u                   /* "SEB5": 0.4.4, + the MIDI channel */
+#define SET_MAGIC_V4 0x53454234u                /* "SEB4": 0.3.0's layout, the programs numbered as in 0.4 */
 #define SET_MAGIC_V3 0x53454233u                /* 0.3.0, 0.2's and 0.1's settings: read once, then saved as SEB4 */
 #define SET_MAGIC_V2 0x53454232u
 #define SET_MAGIC_V1 0x53454231u
 #define G_COUNT_V2 13
+#define G_COUNT_V4 15
 #define NSTEPS 16
 typedef struct {
     uint8_t note[4];                            /* 0: none */
@@ -73,6 +78,15 @@ typedef struct {
     seb_preset_t sound;                         /* the sound as it was saved */
     seb_chord_t chord;                          /* and its chord */
 } settings_t;
+typedef struct {                                /* 0.3 .. 0.4.3 (SEB3, SEB4) */
+    uint32_t magic;
+    int8_t octave;
+    uint8_t ble_off, program, turbo;
+    float g[G_COUNT_V4];
+    seq_step_t steps[NSTEPS];
+    seb_preset_t sound;
+    seb_chord_t chord;
+} settings_v4_t;
 typedef struct {                                /* 0.2 */
     uint32_t magic;
     int8_t octave;
@@ -555,6 +569,7 @@ static void all_off(int hard)
 }
 
 static volatile uint32_t midi_count;
+static volatile uint32_t midi_ch;               /* 0: every channel, else 1 .. 16 (set.g[G_MIDI_CH], for the interrupt) */
 static void midi_in(void)                       /* audio interrupt */
 {
     uint32_t pkt;
@@ -579,6 +594,8 @@ static void midi_in(void)                       /* audio interrupt */
             continue;
         }
         if (st >= 0xF0u)
+            continue;
+        if (midi_ch && (st & 15u) != midi_ch - 1u)   /* MIDI IN on a channel: the others ignored */
             continue;
         midi_count++;
         if (kind == 0x90u && d2)
@@ -793,7 +810,7 @@ static const page_t PAGES[] = {
     {"VOICE", B_GLO, 3,
      {{"BINAURAL", {P_BIN, P_BINDET, P_BINFILT, P_BINLFO}},
       {"VOICING", {P_MODE, P_UNIDET, P_GLIDE, P_DRIFT}},
-      {"SYSTEM", {P_BEND, GP(G_THEME), GP(G_TURBO), -1}}}},
+      {"SYSTEM", {P_BEND, GP(G_THEME), GP(G_TURBO), GP(G_MIDI_CH)}}}},
     {"FX", B_FX, 2,
      {{"DRIVE / CHORUS", {P_DRIVE, P_CHORUS, P_DMIX, P_MASTER}},
       {"DELAY", {P_DTIME, P_DFB, P_DTONE, P_DPP}}}},
@@ -990,16 +1007,26 @@ static uint8_t old_program(int p, int version)
 static void store_load(void)
 {
     static union {                              /* the settings as any version saved them */
-        settings_t v3;
+        settings_t v5;
+        settings_v4_t v3;
         settings_v2_t v2;
         settings_v1_t v1;
     } u;
     int i, n = plat_store_load(OBJ_SETTINGS, &u, sizeof u);
     settings_defaults();
-    if (n == (int)sizeof u.v3 && (u.v3.magic == SET_MAGIC || u.v3.magic == SET_MAGIC_V3)) {
-        set = u.v3;
-        if (u.v3.magic == SET_MAGIC_V3)
-            set.program = old_program(u.v3.program, 3);
+    if (n == (int)sizeof u.v5 && u.v5.magic == SET_MAGIC) {
+        set = u.v5;
+    } else if (n == (int)sizeof u.v3 && (u.v3.magic == SET_MAGIC_V4 || u.v3.magic == SET_MAGIC_V3)) {
+        set.octave = u.v3.octave;               /* 0.3 .. 0.4.3: the same, the MIDI channel OMNI */
+        set.ble_off = u.v3.ble_off;
+        set.program = u.v3.magic == SET_MAGIC_V3 ? old_program(u.v3.program, 3) : u.v3.program;
+        set.turbo = u.v3.turbo;
+        for (i = 0; i < G_COUNT_V4; i++)
+            set.g[i] = u.v3.g[i];
+        for (i = 0; i < NSTEPS; i++)
+            set.steps[i] = u.v3.steps[i];
+        set.sound = u.v3.sound;
+        set.chord = u.v3.chord;
     } else if (n == (int)sizeof u.v2 && u.v2.magic == SET_MAGIC_V2) {   /* 0.2 */
         set.octave = u.v2.octave;
         set.ble_off = u.v2.ble_off;
@@ -1074,6 +1101,7 @@ void app_init(void)
     seb_init();
     store_load();
     T = set.g[G_THEME] > 0.5f ? &THEME_LIGHT : &THEME_DARK;
+    midi_ch = (uint32_t)set.g[G_MIDI_CH];
     if (set.sound.magic == SEB_PRESET_MAGIC && seb_preset_unpack(&set.sound) == 0) {
         ui.program = set.program;
         cur_chord = set.chord;
@@ -1113,6 +1141,10 @@ static void gset(int g, float v)
     case G_THEME:
         T = v > 0.5f ? &THEME_LIGHT : &THEME_DARK;
         ui.sys_save_at = plat_ms() + 1500u;     /* kept: saved a moment after the last turn */
+        break;
+    case G_MIDI_CH:
+        midi_ch = (uint32_t)v;
+        ui.sys_save_at = plat_ms() + 1500u;
         break;
     case G_TURBO:
         seb_def_text(&GDEFS[g], v, t);
@@ -1916,6 +1948,8 @@ int app_expect(const char *what, int *got)
         *got = rec_pos;
     else if (!strcmp(what, "seq_len"))
         *got = (int)set.g[G_SEQ_LEN];
+    else if (!strcmp(what, "midi_ch"))
+        *got = (int)midi_ch;
     else if (!strcmp(what, "theme"))
         *got = (int)set.g[G_THEME];
     else if (!strcmp(what, "intro"))

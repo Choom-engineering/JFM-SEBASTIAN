@@ -238,6 +238,24 @@ wait 40
 turn K2 -1
 wait 40
 expect theme 0
+# MIDI IN on channel 2 (VOICE, SYSTEM row, K4): channel 1 ignored, channel 2 played; then OMNI again
+turn K4 2
+wait 40
+expect midi_ch 2
+shot midi_channel.png
+wait 3500
+expect voices 0
+midi 90 3C 64
+wait 200
+expect voices 0
+midi 91 3C 64
+wait 200
+expect voices 1
+midi 81 3C 00
+wait 3500
+turn K4 -2
+wait 40
+expect midi_ch 0
 # MIDI in: a chord over USB, on the pad
 wait 3500
 midi 90 3C 64
